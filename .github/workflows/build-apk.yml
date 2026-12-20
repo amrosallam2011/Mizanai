@@ -1,0 +1,39 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # The repo only contains lib/ + pubspec.yaml; generate the Android runner here.
+      - name: Generate Android platform folder
+        run: flutter create --platforms=android --org com.mizan --project-name mizan .
+
+      - name: Remove default template test
+        run: rm -rf test
+
+      - run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mizan-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
