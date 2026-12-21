@@ -28,10 +28,22 @@ jobs:
       - name: Remove default template test
         run: rm -rf test
 
+      # Release builds need INTERNET (Gemini) and a minSdk that ML Kit supports.
+      - name: Configure Android (internet permission, minSdk, app label)
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.INTERNET' "$MANIFEST" || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' "$MANIFEST"
+          sed -i 's/android:label="mizan"/android:label="Mizan"/' "$MANIFEST"
+          sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle*
+          grep -n 'INTERNET' "$MANIFEST"
+          grep -n 'minSdk' android/app/build.gradle*
+
       - run: flutter pub get
 
+      # --no-shrink: ML Kit's optional language modules otherwise make R8 fail on missing classes.
+      # Optional: add a repo secret GEMINI_API_KEY to bake a default key in (not recommended for shared APKs).
       - name: Build release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --no-shrink --target-platform android-arm64
 
       - uses: actions/upload-artifact@v4
         with:

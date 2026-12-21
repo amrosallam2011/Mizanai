@@ -1,12 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const double kRate = 3.75; // SAR per 1 USD (pegged)
-// Demo "today" matching the screenshots. Replace with DateTime.now() once data is persisted.
-final DateTime kToday = DateTime(2026, 12, 19);
+final DateTime kToday = _today();
+DateTime _today() {
+  final n = DateTime.now();
+  return DateTime(n.year, n.month, n.day);
+}
 
 String ds(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 double r2(double v) => (v * 100).round() / 100;
+double _d(dynamic v) => (v as num?)?.toDouble() ?? 0.0;
 double parseNum(String? s) {
   if (s == null) return 0;
   const a = '٠١٢٣٤٥٦٧٨٩';
@@ -23,12 +29,45 @@ int monthsLeft(String due) {
   return m < 1 ? 1 : m;
 }
 
+/// Splits one CSV line, honouring double-quoted fields ("a,b", "he said ""hi""").
+List<String> csvLine(String l) {
+  final out = <String>[];
+  final b = StringBuffer();
+  var q = false;
+  for (var i = 0; i < l.length; i++) {
+    final c = l[i];
+    if (q) {
+      if (c == '"') {
+        if (i + 1 < l.length && l[i + 1] == '"') {
+          b.write('"');
+          i++;
+        } else {
+          q = false;
+        }
+      } else {
+        b.write(c);
+      }
+    } else if (c == '"') {
+      q = true;
+    } else if (c == ',') {
+      out.add(b.toString());
+      b.clear();
+    } else {
+      b.write(c);
+    }
+  }
+  out.add(b.toString());
+  return out;
+}
+
+String csvQ(String v) => '"${v.replaceAll('"', '""')}"';
+
 const monthsAr = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const monthsEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const daysAr = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const daysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-// ───────────────────── Theme palette ─────────────────────
+// ───────────────────────── Theme palette ─────────────────────────
 class Pal {
   final bool d;
   const Pal(this.d);
@@ -46,9 +85,15 @@ class Pal {
   static const teal = Color(0xFF14B8A6);
 }
 
+const _palette = [Pal.green, Pal.blue, Pal.amber, Pal.violet, Pal.teal, Pal.red];
+int _ci(dynamic v) {
+  final i = (v as num?)?.toInt() ?? 0;
+  return i < 0 || i >= _palette.length ? 0 : i;
+}
+
 Color tint(Color c, [double o = .14]) => c.withAlpha((o * 255).round());
 
-// ───────────────────── Models ─────────────────────
+// ───────────────────────── Models ─────────────────────────
 enum TType { income, expense, transfer }
 
 enum AccType { checking, savings, cash, wallet, credit, investment }
@@ -160,7 +205,7 @@ class Ev {
   Ev(this.title, this.kind, this.date, this.amount, this.income, [this.ref]);
 }
 
-// ───────────────────── Scope ─────────────────────
+// ───────────────────────── Scope ─────────────────────────
 class AppScope extends InheritedNotifier<AppState> {
   const AppScope({super.key, required AppState state, required super.child}) : super(notifier: state);
   static AppState of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
@@ -172,13 +217,14 @@ extension Ctx on BuildContext {
   String t(String ar, String en) => s.ar ? ar : en;
 }
 
-// ───────────────────── App state / engine ─────────────────────
-class AppState extends ChangeNotifier {
-  bool ar = true, dark = true, hide = false, pinOn = false, locked = false;
+// ───────────────────────── App state / engine ─────────────────────────
+class AppState extends ChangeNotifier with WidgetsBindingObserver {
+  bool ar = true, dark = true, hide = false, pinOn = false, locked = false, aiShare = true;
   String pin = '', base = 'USD', period = 'month', member = 'all';
   String uname = 'Amro Sallam', email = 'amrosallam888@gmail.com', phone = '+966 50 123 4567', tz = 'Asia/Riyadh';
+  String apiKey = '', model = 'gemini-2.5-flash';
   int tab = 0, _n = 100;
-  double receivable = 2500;
+  double receivable = 0;
   late List<Account> accounts;
   late List<Txn> txns;
   late List<Budget> budgets;
@@ -191,8 +237,59 @@ class AppState extends ChangeNotifier {
   late List<ChatMsg> chat;
   late List<String> audit;
 
+  SharedPreferences? _prefs;
+  Timer? _timer;
+  bool _loaded = false;
+
   AppState() {
-    seed();
+    blank();
+    WidgetsBinding.instance.addObserver(this);
+    _load();
+  }
+
+  // ── persistence ──
+  Future<void> _load() async {
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      final raw = _prefs!.getString('mizan_state');
+      if (raw == null) {
+        seed(); // first launch: demo family
+      } else {
+        try {
+          loadMap(jsonDecode(raw) as Map<String, dynamic>);
+        } catch (_) {
+          await _prefs!.setString('mizan_state_corrupt', raw); // never lose the original
+          seed();
+        }
+      }
+    } catch (_) {
+      seed();
+    }
+    _loaded = true;
+    notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 250), _save);
+  }
+
+  void _save() {
+    final p = _prefs;
+    if (p == null || !_loaded) return;
+    p.setString('mizan_state', jsonEncode(toMap(secrets: true)));
+  }
+
+  void flush() {
+    _timer?.cancel();
+    _save();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState st) {
+    if (st != AppLifecycleState.resumed) flush();
   }
 
   String uid() => 'x${_n++}';
@@ -202,7 +299,27 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Empty but valid state (one account, you + shared household).
+  void blank() {
+    accounts = [Account('a1', 'Main Account', 'Amro', AccType.checking, 0, '')];
+    txns = [];
+    budgets = [];
+    goals = [];
+    bills = [];
+    debts = [];
+    assets = [];
+    members = [
+      Member('Amro', '$uname (Primary)', 'PRIMARY', 'رب الأسرة (مالك)', 'Head of household (Owner)', Pal.green, 0),
+      Member('Shared', 'Shared Household', 'OTHER', 'حساب مشترك', 'Shared account', Pal.violet, 0),
+    ];
+    shared = [];
+    chat = [];
+    audit = [];
+    receivable = 0;
+  }
+
   void seed() {
+    receivable = 2500;
     accounts = [
       Account('a1', 'Al Rajhi Bank – Primary Salary', 'Amro', AccType.checking, 46855, 'Main payroll and household checking account'),
       Account('a2', 'SNB Emergency & Hajj Reserve', 'Amro & Sara', AccType.savings, 50000, 'High-yield Shariah-compliant reserve fund'),
@@ -264,6 +381,12 @@ class AppState extends ChangeNotifier {
 
   void reset() {
     seed();
+    notifyListeners();
+  }
+
+  void clearAll() {
+    blank();
+    log('clear all data');
     notifyListeners();
   }
 
@@ -451,11 +574,19 @@ class AppState extends ChangeNotifier {
 
   // ── calendar ──
   List<Ev> get events {
-    final out = <Ev>[Ev(ar ? 'إيداع الراتب' : 'Salary deposit', 'income', DateTime(2026, 12, 1), 24000, true)];
+    final out = <Ev>[];
+    final sal = txns.where((x) => x.type == TType.income && x.category == 'Salary').toList()..sort((a, b) => a.date.compareTo(b.date));
+    if (sal.isNotEmpty) {
+      final last = sal.last;
+      final day = DateTime.parse(last.date).day;
+      for (var m = -1; m <= 3; m++) {
+        out.add(Ev(ar ? 'إيداع الراتب' : 'Salary deposit', 'income', DateTime(kToday.year, kToday.month + m, day), last.amount, true));
+      }
+    }
     for (final d in debts) {
       final end = DateTime.parse(d.due);
-      for (var m = 0; m < 36; m++) {
-        final dt = DateTime(2026, 12 + m, d.payDay);
+      for (var m = -1; m < 36; m++) {
+        final dt = DateTime(kToday.year, kToday.month + m, d.payDay);
         if (dt.isAfter(end)) break;
         out.add(Ev(d.name, 'loan', dt, d.installment, false, d));
       }
@@ -466,35 +597,132 @@ class AppState extends ChangeNotifier {
     return out;
   }
 
-  // ── export / import ──
-  String exportJson() => const JsonEncoder.withIndent('  ').convert({
+  // ── serialization (persistence + file backup) ──
+  Map<String, dynamic> toMap({bool secrets = false}) => {
         'app': 'mizan',
-        'version': 1,
-        'exportedAt': ds(kToday),
-        'accounts': accounts.map((a) => {'id': a.id, 'name': a.name, 'owner': a.owner, 'type': a.type.name, 'balance': a.bal, 'desc': a.desc}).toList(),
-        'transactions': txns
-            .map((x) => {'id': x.id, 'title': x.title, 'date': x.date, 'type': x.type.name, 'amount': x.amount, 'account': x.account, 'to': x.to, 'category': x.category, 'party': x.party, 'member': x.member, 'family': x.family})
-            .toList(),
-        'budgets': budgets.map((b) => {'id': b.id, 'name': b.name, 'category': b.category, 'cap': b.cap, 'rollover': b.rollover}).toList(),
-        'goals': goals.map((g) => {'id': g.id, 'name': g.name, 'target': g.target, 'saved': g.saved, 'due': g.due}).toList(),
-        'assets': assets.map((a) => {'id': a.id, 'name': a.name, 'kind': a.kind, 'cost': a.cost, 'value': a.value}).toList(),
-        'debts': debts.map((d) => {'id': d.id, 'name': d.name, 'original': d.original, 'remaining': d.remaining}).toList(),
-      });
+        'version': 2,
+        'savedAt': DateTime.now().toIso8601String(),
+        'idn': _n,
+        'accounts': [for (final a in accounts) {'id': a.id, 'name': a.name, 'owner': a.owner, 'type': a.type.name, 'bal': a.bal, 'desc': a.desc, 'active': a.active, 'rec': a.reconciled}],
+        'txns': [
+          for (final x in txns)
+            {'id': x.id, 'title': x.title, 'date': x.date, 'type': x.type.name, 'amount': x.amount, 'account': x.account, 'to': x.to, 'category': x.category, 'party': x.party, 'member': x.member, 'family': x.family}
+        ],
+        'budgets': [for (final b in budgets) {'id': b.id, 'name': b.name, 'category': b.category, 'cap': b.cap, 'rollover': b.rollover}],
+        'goals': [for (final g in goals) {'id': g.id, 'name': g.name, 'desc': g.desc, 'target': g.target, 'saved': g.saved, 'due': g.due}],
+        'bills': [for (final b in bills) {'id': b.id, 'name': b.name, 'cat': b.cat, 'freq': b.freq, 'amount': b.amount, 'due': b.due, 'vendor': b.vendor, 'active': b.active}],
+        'debts': [
+          for (final d in debts)
+            {'id': d.id, 'name': d.name, 'desc': d.desc, 'due': d.due, 'rate': d.rate, 'original': d.original, 'remaining': d.remaining, 'installment': d.installment, 'payDay': d.payDay}
+        ],
+        'assets': [for (final a in assets) {'id': a.id, 'name': a.name, 'kind': a.kind, 'date': a.date, 'desc': a.desc, 'cost': a.cost, 'value': a.value}],
+        'members': [
+          for (final m in members)
+            {'key': m.key, 'label': m.label, 'badge': m.badge, 'roleAr': m.roleAr, 'roleEn': m.roleEn, 'color': _ci(_palette.indexOf(m.color)), 'unsettled': m.unsettled, 'allowance': m.allowance, 'spent': m.spent}
+        ],
+        'shared': [
+          for (final e in shared)
+            {
+              'id': e.id,
+              'title': e.title,
+              'payer': e.payer,
+              'date': e.date,
+              'cat': e.cat,
+              'amount': e.amount,
+              'shares': [for (final sh in e.shares) {'who': sh.who, 'amount': sh.amount, 'paid': sh.paid}]
+            }
+        ],
+        'receivable': receivable,
+        'audit': audit.take(200).toList(),
+        'chat': [for (final m in (chat.length > 40 ? chat.sublist(chat.length - 40) : chat)) {'u': m.user, 't': m.text}],
+        'settings': {
+          'ar': ar,
+          'dark': dark,
+          'hide': hide,
+          'base': base,
+          'period': period,
+          'uname': uname,
+          'email': email,
+          'phone': phone,
+          'tz': tz,
+          'model': model,
+          'aiShare': aiShare,
+          if (secrets) ...{'pinOn': pinOn, 'pin': pin, 'apiKey': apiKey},
+        },
+      };
 
-  /// Restores accounts + transactions from a Mizan JSON backup. Returns an error string or null.
+  void loadMap(Map<String, dynamic> m) {
+    List<dynamic> l(String k) => (m[k] as List?) ?? const [];
+    accounts = l('accounts').map<Account>((e) {
+      final a = Account(e['id'], e['name'], e['owner'] ?? '', AccType.values.byName(e['type']), _d(e['bal'] ?? e['balance']), e['desc'] ?? '');
+      a.active = e['active'] ?? true;
+      a.reconciled = e['rec'] ?? false;
+      return a;
+    }).toList();
+    final rawTx = m['txns'] != null ? l('txns') : l('transactions');
+    txns = rawTx
+        .map<Txn>((e) => Txn(e['id'], e['title'], e['date'], TType.values.byName(e['type']), _d(e['amount']), e['account'], e['category'],
+            to: e['to'], party: e['party'] ?? '', member: e['member'] ?? 'Amro', family: e['family'] ?? false))
+        .toList();
+    budgets = l('budgets').map<Budget>((e) => Budget(e['id'], e['name'], e['category'], _d(e['cap']), rollover: e['rollover'] ?? false)).toList();
+    goals = l('goals').map<Goal>((e) => Goal(e['id'], e['name'], e['desc'] ?? '', _d(e['target']), _d(e['saved']), e['due'])).toList();
+    bills = l('bills').map<Bill>((e) {
+      final b = Bill(e['id'], e['name'], e['cat'], e['freq'], _d(e['amount']), e['due'], e['vendor'] ?? '');
+      b.active = e['active'] ?? true;
+      return b;
+    }).toList();
+    debts = l('debts')
+        .map<Debt>((e) => Debt(e['id'], e['name'], e['desc'] ?? '', e['due'] ?? ds(kToday), _d(e['rate']), _d(e['original']), _d(e['remaining']), _d(e['installment']), payDay: e['payDay'] ?? 28))
+        .toList();
+    assets = l('assets').map<Asset>((e) => Asset(e['id'], e['name'], e['kind'], e['date'] ?? '', e['desc'] ?? '', _d(e['cost']), _d(e['value']))).toList();
+    members = l('members')
+        .map<Member>((e) => Member(e['key'], e['label'], e['badge'], e['roleAr'] ?? '', e['roleEn'] ?? '', _palette[_ci(e['color'])], _d(e['unsettled']), allowance: _d(e['allowance']), spent: _d(e['spent'])))
+        .toList();
+    shared = l('shared')
+        .map<SharedExp>((e) => SharedExp(e['id'], e['title'], e['payer'], e['date'], e['cat'], _d(e['amount']),
+            [for (final sh in (e['shares'] as List)) Share(sh['who'], _d(sh['amount']), sh['paid'] ?? false)]))
+        .toList();
+    receivable = _d(m['receivable']);
+    audit = [for (final a in l('audit')) a.toString()];
+    chat = l('chat').map<ChatMsg>((e) => ChatMsg(e['u'] ?? false, (e['t'] ?? '').toString())).toList();
+    _n = (m['idn'] as num?)?.toInt() ?? _n;
+    final st = (m['settings'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+    ar = st['ar'] ?? ar;
+    dark = st['dark'] ?? dark;
+    hide = st['hide'] ?? hide;
+    base = st['base'] ?? base;
+    period = st['period'] ?? period;
+    uname = st['uname'] ?? uname;
+    email = st['email'] ?? email;
+    phone = st['phone'] ?? phone;
+    tz = st['tz'] ?? tz;
+    model = st['model'] ?? model;
+    aiShare = st['aiShare'] ?? aiShare;
+    if (st.containsKey('pin')) {
+      pin = st['pin'] ?? '';
+      pinOn = st['pinOn'] ?? false;
+    }
+    if (st.containsKey('apiKey')) apiKey = st['apiKey'] ?? '';
+    if (accounts.isEmpty) accounts = [Account('a1', 'Main Account', 'Amro', AccType.checking, 0, '')];
+    if (members.isEmpty) blankMembers();
+  }
+
+  void blankMembers() {
+    members = [
+      Member('Amro', '$uname (Primary)', 'PRIMARY', 'رب الأسرة (مالك)', 'Head of household (Owner)', Pal.green, 0),
+      Member('Shared', 'Shared Household', 'OTHER', 'حساب مشترك', 'Shared account', Pal.violet, 0),
+    ];
+  }
+
+  /// Full JSON backup (never contains the PIN or API key).
+  String exportJson() => JsonEncoder.withIndent('  ').convert(toMap());
+
+  /// Restores everything from a Mizan backup. Returns an error string or null.
   String? restore(String src) {
     try {
       final m = jsonDecode(src) as Map<String, dynamic>;
       if (m['app'] != 'mizan') return 'Not a Mizan backup';
-      final accs = (m['accounts'] as List)
-          .map((e) => Account(e['id'], e['name'], e['owner'], AccType.values.byName(e['type']), (e['balance'] as num).toDouble(), e['desc'] ?? ''))
-          .toList();
-      final tx = (m['transactions'] as List)
-          .map((e) => Txn(e['id'], e['title'], e['date'], TType.values.byName(e['type']), (e['amount'] as num).toDouble(), e['account'], e['category'],
-              to: e['to'], party: e['party'] ?? '', member: e['member'] ?? 'Amro', family: e['family'] ?? false))
-          .toList();
-      accounts = accs;
-      txns = tx;
+      loadMap(m);
       log('restore backup');
       notifyListeners();
       return null;
@@ -504,29 +732,135 @@ class AppState extends ChangeNotifier {
   }
 
   String exportCsv() {
-    final b = StringBuffer('date,title,type,amount,account,category\n');
+    final b = StringBuffer('date,title,type,amount,account,category,party,member\n');
     for (final x in txns) {
-      b.writeln('${x.date},"${x.title}",${x.type.name},${x.amount},"${acc(x.account)?.name ?? ''}","${x.category}"');
+      b.writeln([x.date, csvQ(x.title), x.type.name, x.amount, csvQ(acc(x.account)?.name ?? ''), csvQ(x.category), csvQ(x.party), x.member].join(','));
     }
     return b.toString();
   }
 
-  int importCsv(String src) {
-    var count = 0;
-    final lines = src.split('\n').where((l) => l.trim().isNotEmpty).skip(1);
-    for (final l in lines) {
-      final c = l.split(',').map((e) => e.replaceAll('"', '').trim()).toList();
-      if (c.length < 4) continue;
-      final type = TType.values.where((t) => t.name == c[2]).firstOrNull ?? TType.expense;
-      addTxn(Txn(uid(), c[1], c[0], type, parseNum(c[3]), mainChecking.id, c.length > 5 ? c[5] : 'Other'));
-      count++;
+  /// Imports transactions from CSV (own export or a bank statement with date/description/amount columns).
+  ({int added, int skipped}) importCsv(String input) {
+    final src = input.replaceAll('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final lines = src.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    if (lines.length < 2) return (added: 0, skipped: 0);
+    final head = csvLine(lines.first).map((h) => h.trim().toLowerCase()).toList();
+    int col(List<String> names) {
+      for (var i = 0; i < head.length; i++) {
+        if (names.contains(head[i])) return i;
+      }
+      return -1;
     }
-    return count;
+
+    final iDate = col(['date', 'transaction date', 'booking date', 'التاريخ', 'تاريخ']);
+    final iTitle = col(['title', 'description', 'details', 'memo', 'narration', 'الوصف', 'وصف', 'البيان']);
+    final iType = col(['type', 'النوع']);
+    final iAmt = col(['amount', 'value', 'المبلغ']);
+    final iAcc = col(['account', 'الحساب']);
+    final iCat = col(['category', 'التصنيف']);
+    final iParty = col(['party', 'merchant', 'payee']);
+    if (iDate < 0 || iAmt < 0) return (added: 0, skipped: lines.length - 1);
+    var added = 0, skipped = 0;
+    for (final line in lines.skip(1)) {
+      final c = csvLine(line);
+      String cell(int i) => i >= 0 && i < c.length ? c[i].trim() : '';
+      var date = DateTime.tryParse(cell(iDate));
+      if (date == null) {
+        final mm = RegExp(r'^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$').firstMatch(cell(iDate));
+        if (mm != null) date = DateTime(int.parse(mm.group(3)!), int.parse(mm.group(2)!), int.parse(mm.group(1)!));
+      }
+      final amt = parseNum(cell(iAmt));
+      if (date == null || amt == 0) {
+        skipped++;
+        continue;
+      }
+      final typeName = cell(iType).toLowerCase();
+      final type = TType.values.where((t) => t.name == typeName).firstOrNull ?? (amt < 0 ? TType.expense : TType.income);
+      Account? target;
+      final accName = cell(iAcc).toLowerCase();
+      for (final a in accounts) {
+        if (accName.isNotEmpty && a.name.toLowerCase() == accName) target = a;
+      }
+      target ??= mainChecking;
+      final x = Txn(uid(), cell(iTitle).isEmpty ? 'Imported' : cell(iTitle), ds(date), type, amt.abs(), target.id, cell(iCat).isEmpty ? 'Other' : cell(iCat), party: cell(iParty));
+      if (type == TType.transfer) {
+        skipped++;
+        continue;
+      }
+      _apply(x, 1);
+      txns.add(x);
+      added++;
+    }
+    log('import csv: $added rows');
+    notifyListeners();
+    return (added: added, skipped: skipped);
   }
 
-  // ── AI advisor (local rules engine – swap `advise` for a Gemini/Claude API call) ──
+  // ── context for the AI advisor (no name, email, phone, PIN or key) ──
+  String ledgerSummary() {
+    double r(double v) => (v * 100).round() / 100;
+    final b = StringBuffer();
+    b.writeln('Date: ${ds(kToday)}. Amounts in SAR (1 USD = $kRate SAR).');
+    b.writeln('Net worth: ${r(liquidSar + physSar - debtSar)}; liquid assets (banks, cash, wallets, investments): ${r(liquidSar)}; physical assets: ${r(physSar)}; debts incl. cards: ${r(debtSar)}.');
+    b.writeln('Overall savings rate: $_rate%.');
+    b.writeln('Accounts:');
+    for (final a in accounts.where((a) => a.active)) {
+      b.writeln('- ${a.name} [${a.type.name}] ${r(a.bal)}');
+    }
+    final mStart = DateTime(kToday.year, kToday.month, 1);
+    final mt = txns.where((x) {
+      final d = DateTime.parse(x.date);
+      return !d.isBefore(mStart) && !d.isAfter(kToday);
+    }).toList();
+    final inc = _sum(mt.where((x) => x.type == TType.income).map((x) => x.amount));
+    final exp = _sum(mt.where((x) => x.type == TType.expense).map((x) => x.amount));
+    b.writeln('This month: income ${r(inc)}, expenses ${r(exp)}.');
+    final cat = <String, double>{};
+    for (final x in mt.where((x) => x.type == TType.expense)) {
+      cat[x.category] = (cat[x.category] ?? 0) + x.amount;
+    }
+    if (cat.isNotEmpty) b.writeln('Spending by category this month: ${cat.entries.map((e) => '${e.key} ${r(e.value)}').join(', ')}.');
+    if (budgets.isNotEmpty) {
+      b.writeln('Budgets (spent/cap):');
+      for (final x in budgets) {
+        b.writeln('- ${x.name}: ${r(budgetSpent(x))}/${r(x.cap)}');
+      }
+    }
+    if (goals.isNotEmpty) {
+      b.writeln('Savings goals (saved/target, due):');
+      for (final g in goals) {
+        b.writeln('- ${g.name}: ${r(g.saved)}/${r(g.target)}, due ${g.due}');
+      }
+    }
+    if (debts.isNotEmpty) {
+      b.writeln('Debts:');
+      for (final d in debts) {
+        b.writeln('- ${d.name}: remaining ${r(d.remaining)} of ${r(d.original)}, instalment ${r(d.installment)}, rate ${d.rate}%, due ${d.due}');
+      }
+    }
+    if (bills.isNotEmpty) {
+      b.writeln('Recurring bills:');
+      for (final x in bills.where((x) => x.active)) {
+        b.writeln('- ${x.name}: ${r(x.amount)} ${x.freq}, next due ${x.due}');
+      }
+    }
+    if (assets.isNotEmpty) {
+      b.writeln('Physical assets (value, cost):');
+      for (final a in assets) {
+        b.writeln('- ${a.name} [${a.kind}]: ${r(a.value)}, bought for ${r(a.cost)}');
+      }
+    }
+    final recent = (List<Txn>.from(txns)..sort((a, b) => b.date.compareTo(a.date))).take(25);
+    b.writeln('Recent transactions:');
+    for (final x in recent) {
+      b.writeln('- ${x.date} ${x.title} [${x.type.name}] ${r(x.amount)} ${x.category}');
+    }
+    return b.toString();
+  }
+
+  // ── offline fallback advisor (used when no Gemini key is set or the call fails) ──
   String get greeting => ar
-      ? 'أهلاً بك في المستشار المالي لميزان. أنا مدعوم بذكاء Gemini ومطلع بشكل مباشر على دفتر أستاذك المحاسبي المتوازن.\n\nصافي ثروتك الحالي هو **${fmt(netWorth)}**، ومعدل ادخارك الشهري **${pc(_rate)}**.\n\nكيف يمكنني مساعدتك اليوم في التخطيط المالي، حساب الزكاة، مراجعة الميزانيات، أو تسريع أهدافك؟'
+      ? 'أهلاً بك في المستشار المالي لميزان. أنا مطلع بشكل مباشر على دفتر أستاذك المحاسبي المتوازن.\n\nصافي ثروتك الحالي هو **${fmt(netWorth)}**، ومعدل ادخارك الشهري **${pc(_rate)}**.\n\nكيف يمكنني مساعدتك اليوم في التخطيط المالي، حساب الزكاة، مراجعة الميزانيات، أو تسريع أهدافك؟'
       : 'Welcome to Mizan Financial Advisor. I read your balanced double-entry ledger directly.\n\nYour net worth is **${fmt(netWorth)}** and your monthly savings rate is **${pc(_rate)}**.\n\nHow can I help with planning, zakat, budgets or accelerating your goals?';
 
   int get _rate {
@@ -559,13 +893,16 @@ class AppState extends ChangeNotifier {
           : 'Total spending this month is ${sar(totalExp)}; the top category is **${top?.key ?? '-'}** (${sar(topVal)}).\nTo reach a 30% savings rate: cut dining/leisure by ~25%, cap groceries, and auto-transfer the surplus to your emergency fund on payday.';
     }
     if (has(['خطة', 'قسط', 'طوارئ', 'تمويل', 'plan', 'debt', 'emergency', 'loan'])) {
+      if (goals.isEmpty) {
+        return ar ? 'لا توجد أهداف ادخار مسجلة بعد. أضف هدف صندوق طوارئ ثم اسألني عن خطة السداد.' : 'No savings goals yet. Add an emergency-fund goal and ask me again for a plan.';
+      }
       final g = goals.firstWhere((g) => g.name.contains('Emergency'), orElse: () => goals.first);
       final double gap = g.target - g.saved;
       final double inst = debts.isEmpty ? 0.0 : debts.first.installment;
       final double perMonth = gap / monthsLeft(g.due);
       return ar
-          ? 'خطة مقترحة:\n١) استمر في سداد قسط ${sar(inst)} شهرياً.\n٢) المتبقي لصندوق الطوارئ **${sar(gap)}** — بإيداع ${sar(perMonth)} شهرياً تصل للهدف في ${dg('${monthsLeft(g.due)}')} أشهر.\n٣) لا تضف التزامات جديدة قبل اكتمال الصندوق.'
-          : 'Suggested plan:\n1) Keep paying the ${sar(inst)} monthly instalment.\n2) The emergency fund still needs **${sar(gap)}** — deposit ${sar(perMonth)}/month to finish in ${monthsLeft(g.due)} months.\n3) Avoid new commitments until the fund is complete.';
+          ? 'خطة مقترحة:\n١) استمر في سداد قسط ${sar(inst)} شهرياً.\n٢) المتبقي لـ ${g.name} **${sar(gap)}** — بإيداع ${sar(perMonth)} شهرياً تصل للهدف في ${dg('${monthsLeft(g.due)}')} أشهر.\n٣) لا تضف التزامات جديدة قبل اكتمال الصندوق.'
+          : 'Suggested plan:\n1) Keep paying the ${sar(inst)} monthly instalment.\n2) ${g.name} still needs **${sar(gap)}** — deposit ${sar(perMonth)}/month to finish in ${monthsLeft(g.due)} months.\n3) Avoid new commitments until the fund is complete.';
     }
     if (has(['فحص', 'ملاءة', 'صحة', 'health', 'check', 'review'])) {
       final double cover = totalExp > 0 ? availSar / totalExp : 0.0;
