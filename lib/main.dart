@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core.dart';
 import 'widgets.dart';
+import 'integrations.dart';
 import 'screens1.dart';
 import 'screens2.dart';
 import 'screens3.dart';
@@ -32,27 +34,8 @@ class MizanApp extends StatefulWidget {
   State<MizanApp> createState() => _MizanAppState();
 }
 
-class _MizanAppState extends State<MizanApp> with WidgetsBindingObserver {
+class _MizanAppState extends State<MizanApp> {
   final state = AppState();
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState l) {
-    if (l == AppLifecycleState.paused && state.pinOn) {
-      state.locked = true;
-      state.changed();
-    }
-  }
 
   @override
   Widget build(BuildContext context) => AppScope(
@@ -60,17 +43,19 @@ class _MizanAppState extends State<MizanApp> with WidgetsBindingObserver {
       child: Builder(builder: (c) {
         final s = AppScope.of(c);
         return MaterialApp(
-          title: 'Mizan',
+          title: 'ميزان · Mizan',
           debugShowCheckedModeBanner: false,
           theme: _theme(s.dark),
-          locale: const Locale('en'),
-          builder: (ctx, child) => Directionality(textDirection: s.ar ? TextDirection.rtl : TextDirection.ltr, child: child!),
+          // Real Arabic locale: RTL layout + Arabic system widgets (date picker, menus, tooltips).
+          locale: Locale(s.ar ? 'ar' : 'en'),
+          supportedLocales: const [Locale('ar'), Locale('en')],
+          localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
           home: const Shell(),
         );
       }));
 }
 
-// ───────────── tab registry (index order = RTL screenshot order) ─────────────
+// ───────────── tab registry ─────────────
 class TabDef {
   final String ar, en;
   final IconData icon;
@@ -87,11 +72,11 @@ final tabs = <TabDef>[
   TabDef('الديون والقروض', 'Debts', Icons.layers_outlined, () => const DebtsScreen()),
   TabDef('الفواتير والاشتراكات', 'Bills', Icons.account_balance_wallet_outlined, () => const BillsScreen()),
   TabDef('الأصول وصافي الثروة', 'Assets', Icons.business_outlined, () => const AssetsScreen()),
-  TabDef('المصاريف الأسرية والمشاركة', 'Family', Icons.groups_outlined, () => const FamilyScreen()),
+  TabDef('المصاريف الأسرية', 'Family', Icons.groups_outlined, () => const FamilyScreen()),
   TabDef('التقويم المالي', 'Calendar', Icons.calendar_month_outlined, () => const CalendarScreen()),
   TabDef('النسخ والتقارير', 'Backup & reports', Icons.storage_outlined, () => const BackupScreen()),
   TabDef('إدارة النقدية (الكاش)', 'Cash', Icons.payments_outlined, () => const CashScreen()),
-  TabDef('المستشار الذكي والمحادثة', 'AI advisor', Icons.auto_awesome, () => const AiScreen()),
+  TabDef('المستشار الذكي', 'AI advisor', Icons.auto_awesome, () => const AiScreen()),
   TabDef('الإعدادات', 'Settings', Icons.settings_outlined, () => const SettingsScreen()),
 ];
 
@@ -118,10 +103,10 @@ class _Header extends StatelessWidget {
   const _Header();
   @override
   Widget build(BuildContext context) {
-    final s = context.s, p = context.p, t = context.t;
-    final hasAlerts = s.debts.isNotEmpty || s.shared.any((e) => !e.settled);
+    final s = context.s, p = context.p;
+    final hasAlerts = s.debts.isNotEmpty || s.shared.any((e) => !e.settled) || s.bills.any((b) => b.active && DateTime.parse(b.due).difference(kToday).inDays <= 30);
     return Container(
-        padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 8, 10),
         decoration: BoxDecoration(color: p.card, border: Border(bottom: BorderSide(color: p.border))),
         child: Row(children: [
           Expanded(
@@ -131,11 +116,9 @@ class _Header extends StatelessWidget {
                   child: InkWell(
                       onTap: () => s.go(13),
                       child: Row(children: [
-                        Container(width: 40, height: 40, alignment: Alignment.center, decoration: BoxDecoration(color: Pal.green, borderRadius: BorderRadius.circular(12)), child: const Text('M', style: TextStyle(color: Colors.white, fontWeight: bold, fontSize: 20))),
+                        Container(width: 40, height: 40, alignment: Alignment.center, decoration: BoxDecoration(color: Pal.green, borderRadius: BorderRadius.circular(12)), child: Text(s.ar ? 'م' : 'M', style: const TextStyle(color: Colors.white, fontWeight: bold, fontSize: 20))),
                         const SizedBox(width: 10),
-                        Text('MIZAN', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 22, color: p.text, letterSpacing: .5)),
-                        const SizedBox(width: 8),
-                        const Text('ميزان', style: TextStyle(color: Pal.green, fontSize: 17, fontWeight: semi)),
+                        Text(s.ar ? 'ميزان' : 'MIZAN', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 22, color: p.text)),
                       ])))),
           IconBtn(Icons.search, () => _search(context)),
           Stack(children: [
@@ -166,7 +149,7 @@ class _Header extends StatelessWidget {
         context: c,
         builder: (ctx) => StatefulBuilder(builder: (ctx, set) {
               final l = q.toLowerCase();
-              final txs = l.isEmpty ? <Txn>[] : s.txns.where((x) => x.title.toLowerCase().contains(l) || x.category.toLowerCase().contains(l) || x.party.toLowerCase().contains(l)).toList();
+              final txs = l.isEmpty ? <Txn>[] : s.txns.where((x) => x.title.toLowerCase().contains(l) || s.catName(x.category).toLowerCase().contains(l) || x.party.toLowerCase().contains(l)).toList();
               final accs = l.isEmpty ? <Account>[] : s.accounts.where((a) => a.name.toLowerCase().contains(l)).toList();
               return AlertDialog(
                   backgroundColor: p.card,
@@ -189,7 +172,7 @@ class _Header extends StatelessWidget {
                             ListTile(
                                 leading: const Icon(Icons.receipt_long_outlined),
                                 title: Tx(x.title, size: 13, w: semi),
-                                subtitle: Tx('${x.date} · ${x.category}', size: 11, muted: true),
+                                subtitle: Tx('${s.dg(x.date)} · ${s.catName(x.category)}', size: 11, muted: true),
                                 onTap: () {
                                   Navigator.pop(ctx);
                                   s.go(2);
@@ -203,11 +186,11 @@ class _Header extends StatelessWidget {
     final s = c.s, t = c.t;
     final items = <(IconData, Color, String)>[];
     for (final d in s.debts) {
-      items.add((Icons.layers_outlined, Pal.amber, '${t('قسط', 'Instalment')} ${d.name}: ${s.sar(d.installment)} · ${t('اليوم', 'day')} ${s.dg('${d.payDay}')}'));
+      items.add((Icons.layers_outlined, Pal.amber, '${t('قسط', 'Instalment')} ${d.name}: ${s.nat(d.installment)} · ${t('يوم', 'day')} ${s.dg('${d.payDay}')}'));
     }
     for (final b in s.bills.where((b) => b.active)) {
       final days = DateTime.parse(b.due).difference(kToday).inDays;
-      if (days >= 0 && days <= 30) items.add((Icons.receipt_long_outlined, Pal.red, '${b.name}: ${s.sar(b.amount)} · ${s.dg(b.due)}'));
+      if (days <= 30) items.add((Icons.receipt_long_outlined, days < 0 ? Pal.red : Pal.amber, '${b.name}: ${s.nat(b.amount)} · ${s.dg(b.due)}${days < 0 ? ' (${t('متأخرة', 'overdue')})' : ''}'));
     }
     for (final e in s.shared.where((e) => !e.settled)) {
       items.add((Icons.groups_outlined, Pal.blue, '${t('تسوية معلقة:', 'Pending settlement:')} ${e.title}'));
@@ -283,17 +266,16 @@ class _BottomBar extends StatelessWidget {
             child: SizedBox(
                 height: 54,
                 child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+                  IconBtn(Icons.dashboard_outlined, () => s.go(0), color: s.tab == 0 ? Pal.green : null, size: 24),
                   IconBtn(Icons.chat_bubble_outline, () => s.go(12), color: s.tab == 12 ? Pal.green : null, size: 24),
-                  IconBtn(s.hide ? Icons.visibility_off_outlined : Icons.visibility_outlined, () {
-                    s.hide = !s.hide;
-                    s.changed();
-                  }, size: 24),
+                  IconBtn(Icons.add_circle_outline, () => s.go(2), color: s.tab == 2 ? Pal.green : null, size: 28),
                   IconBtn(Icons.folder_open_outlined, () => s.go(10), color: s.tab == 10 ? Pal.green : null, size: 24),
                   IconBtn(Icons.bar_chart, () => s.go(3), color: s.tab == 3 ? Pal.green : null, size: 24),
                 ]))));
   }
 }
 
+// ───────────── App lock: biometric first, PIN as an option ─────────────
 class LockScreen extends StatefulWidget {
   const LockScreen({super.key});
   @override
@@ -302,9 +284,41 @@ class LockScreen extends StatefulWidget {
 
 class _LockState extends State<LockScreen> {
   final ctrl = TextEditingController();
-  bool bad = false;
-  void _try(AppState s) {
-    if (ctrl.text == s.pin) {
+  bool bad = false, busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _bio());
+  }
+
+  Future<void> _bio() async {
+    if (!mounted || busy) return;
+    final s = context.s;
+    if (!s.bioOn) return;
+    final reason = context.t('افتح ميزان', 'Unlock Mizan');
+    busy = true;
+    final ok = await s.runExternal<bool>(() async {
+      if (!await Bio.available()) {
+        // The phone has no usable lock any more. Without an app PIN, do not lock the owner out.
+        if (!s.pinOn) {
+          s.bioOn = false;
+          return true;
+        }
+        return false;
+      }
+      return Bio.authenticate(reason);
+    });
+    busy = false;
+    if (ok && mounted) {
+      s.locked = false;
+      s.changed();
+    }
+  }
+
+  void _tryPin(AppState s) {
+    final entered = parseNum(ctrl.text).toStringAsFixed(0).padLeft(ctrl.text.trim().length, '0');
+    if (entered == s.pin) {
       s.locked = false;
       s.changed();
     } else {
@@ -318,18 +332,28 @@ class _LockState extends State<LockScreen> {
     final s = context.s, t = context.t;
     return Scaffold(
         body: Center(
-            child: Padding(
+            child: SingleChildScrollView(
                 padding: const EdgeInsets.all(32),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   const IconBox(Icons.lock_outline, Pal.green, size: 72),
                   const SizedBox(height: 18),
-                  Tx('MIZAN · ميزان', size: 22, w: bold),
+                  Tx(s.ar ? 'ميزان' : 'MIZAN', size: 24, w: bold),
                   const SizedBox(height: 6),
-                  Tx(t('أدخل رمز PIN لفتح التطبيق', 'Enter your PIN to unlock'), muted: true),
-                  const SizedBox(height: 20),
-                  TextField(controller: ctrl, obscureText: true, keyboardType: TextInputType.number, textAlign: TextAlign.center, onSubmitted: (_) => _try(s), decoration: InputDecoration(hintText: '••••', errorText: bad ? t('رمز غير صحيح', 'Wrong PIN') : null)),
-                  const SizedBox(height: 14),
-                  Btn(t('فتح', 'Unlock'), full: true, onTap: () => _try(s)),
+                  Tx(s.bioOn ? t('استخدم البصمة أو الوجه لفتح التطبيق', 'Use your fingerprint or face to unlock') : t('أدخل رمز PIN لفتح التطبيق', 'Enter your PIN to unlock'), muted: true, align: TextAlign.center),
+                  const SizedBox(height: 22),
+                  if (s.bioOn) Btn(t('فتح بالبصمة / الوجه', 'Unlock with biometrics'), icon: Icons.fingerprint, full: true, onTap: _bio),
+                  if (s.bioOn && s.pinOn) const SizedBox(height: 18),
+                  if (s.pinOn) ...[
+                    TextField(
+                        controller: ctrl,
+                        obscureText: true,
+                        keyboardType: TextInputType.number,
+                        textAlign: TextAlign.center,
+                        onSubmitted: (_) => _tryPin(s),
+                        decoration: InputDecoration(hintText: '••••', errorText: bad ? t('رمز غير صحيح', 'Wrong PIN') : null)),
+                    const SizedBox(height: 14),
+                    Btn(t('فتح', 'Unlock'), full: true, soft: s.bioOn, onTap: () => _tryPin(s)),
+                  ],
                 ]))));
   }
 }
