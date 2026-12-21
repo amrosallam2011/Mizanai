@@ -544,28 +544,31 @@ class AppState extends ChangeNotifier {
       for (final a in assets) {
         if (a.kind == 'Gold Metals') gold += a.value;
       }
-      final pool = liquidSar + gold - creditDue;
-      final nisab = 85 * (gold > 0 ? gold / 250 : 350);
-      final z = pool >= nisab ? pool * 0.025 : 0.0;
+      final double pool = liquidSar + gold - creditDue;
+      final double nisab = 85 * (gold > 0 ? gold / 250 : 350.0);
+      final double z = pool >= nisab ? pool * 0.025 : 0.0;
       return ar
           ? 'الوعاء الزكوي التقريبي = النقد والحسابات والاستثمارات (${sar(liquidSar)}) + الذهب (${sar(gold)}) − المستحق على البطاقات (${sar(creditDue)}) = **${sar(pool)}**.\nالنصاب (85 غرام ذهب) ≈ ${sar(nisab)}.\nالزكاة المستحقة (2.5%) ≈ **${sar(z)}**.\n\nهذا تقدير آلي؛ يُنصح بمراجعة جهة شرعية لحالتك.'
           : 'Zakatable pool ≈ cash & investments (${sar(liquidSar)}) + gold (${sar(gold)}) − card dues (${sar(creditDue)}) = **${sar(pool)}**.\nNisab (85 g gold) ≈ ${sar(nisab)}.\nZakat due (2.5%) ≈ **${sar(z)}**.\n\nThis is an automated estimate – please confirm with a scholar.';
     }
     if (has(['مطاعم', 'ترفيه', '30', 'restaurant', 'dining', 'save more'])) {
       final top = catBreakdown.isNotEmpty ? catBreakdown.first : null;
+      final double topVal = top?.value ?? 0.0;
       return ar
-          ? 'إجمالي مصروفاتك هذا الشهر ${sar(totalExp)}. أكبر بند: **${top?.key ?? '-'}** (${sar(top?.value ?? 0)}).\nلرفع الادخار إلى 30%: خفّض المطاعم والترفيه بنسبة 25%، وثبّت ميزانية البقالة، وحوّل الفائض تلقائياً إلى صندوق الطوارئ عند نزول الراتب.'
-          : 'Total spending this month is ${sar(totalExp)}; the top category is **${top?.key ?? '-'}** (${sar(top?.value ?? 0)}).\nTo reach a 30% savings rate: cut dining/leisure by ~25%, cap groceries, and auto-transfer the surplus to your emergency fund on payday.';
+          ? 'إجمالي مصروفاتك هذا الشهر ${sar(totalExp)}. أكبر بند: **${top?.key ?? '-'}** (${sar(topVal)}).\nلرفع الادخار إلى 30%: خفّض المطاعم والترفيه بنسبة 25%، وثبّت ميزانية البقالة، وحوّل الفائض تلقائياً إلى صندوق الطوارئ عند نزول الراتب.'
+          : 'Total spending this month is ${sar(totalExp)}; the top category is **${top?.key ?? '-'}** (${sar(topVal)}).\nTo reach a 30% savings rate: cut dining/leisure by ~25%, cap groceries, and auto-transfer the surplus to your emergency fund on payday.';
     }
     if (has(['خطة', 'قسط', 'طوارئ', 'تمويل', 'plan', 'debt', 'emergency', 'loan'])) {
       final g = goals.firstWhere((g) => g.name.contains('Emergency'), orElse: () => goals.first);
-      final gap = g.target - g.saved;
+      final double gap = g.target - g.saved;
+      final double inst = debts.isEmpty ? 0.0 : debts.first.installment;
+      final double perMonth = gap / monthsLeft(g.due);
       return ar
-          ? 'خطة مقترحة:\n١) استمر في سداد قسط ${sar(debts.isEmpty ? 0 : debts.first.installment)} شهرياً.\n٢) المتبقي لصندوق الطوارئ **${sar(gap)}** — بإيداع ${sar(gap / monthsLeft(g.due))} شهرياً تصل للهدف في ${dg('${monthsLeft(g.due)}')} أشهر.\n٣) لا تضف التزامات جديدة قبل اكتمال الصندوق.'
-          : 'Suggested plan:\n1) Keep paying the ${sar(debts.isEmpty ? 0 : debts.first.installment)} monthly instalment.\n2) The emergency fund still needs **${sar(gap)}** — deposit ${sar(gap / monthsLeft(g.due))}/month to finish in ${monthsLeft(g.due)} months.\n3) Avoid new commitments until the fund is complete.';
+          ? 'خطة مقترحة:\n١) استمر في سداد قسط ${sar(inst)} شهرياً.\n٢) المتبقي لصندوق الطوارئ **${sar(gap)}** — بإيداع ${sar(perMonth)} شهرياً تصل للهدف في ${dg('${monthsLeft(g.due)}')} أشهر.\n٣) لا تضف التزامات جديدة قبل اكتمال الصندوق.'
+          : 'Suggested plan:\n1) Keep paying the ${sar(inst)} monthly instalment.\n2) The emergency fund still needs **${sar(gap)}** — deposit ${sar(perMonth)}/month to finish in ${monthsLeft(g.due)} months.\n3) Avoid new commitments until the fund is complete.';
     }
     if (has(['فحص', 'ملاءة', 'صحة', 'health', 'check', 'review'])) {
-      final cover = totalExp > 0 ? availSar / totalExp : 0.0;
+      final double cover = totalExp > 0 ? availSar / totalExp : 0.0;
       return ar
           ? 'فحص الملاءة المالية:\n• صافي الثروة: **${fmt(netWorth)}**\n• معدل الادخار: **${pc(_rate)}**\n• السيولة المتاحة تغطي ≈ **${dg(cover.toStringAsFixed(1))}** أضعاف مصروفات الشهر.\n• ديون ${money(debtSar)} مقابل أصول ${fmt(assetsBase)} — نسبة مديونية منخفضة.\nالتقييم: وضع مالي قوي.'
           : 'Solvency check:\n• Net worth: **${fmt(netWorth)}**\n• Savings rate: **${pc(_rate)}**\n• Available liquidity covers ≈ **${cover.toStringAsFixed(1)}×** this month\'s spending.\n• Debts ${money(debtSar)} vs assets ${fmt(assetsBase)} — low leverage.\nVerdict: strong position.';
