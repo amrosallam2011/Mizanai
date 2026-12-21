@@ -28,20 +28,26 @@ jobs:
       - name: Remove default template test
         run: rm -rf test
 
-      # Release builds need INTERNET (Gemini) and a minSdk that ML Kit supports.
-      - name: Configure Android (internet permission, minSdk, app label)
+      # INTERNET (Gemini), USE_BIOMETRIC, minSdk for ML Kit, FragmentActivity + AppCompat theme for local_auth.
+      - name: Configure Android
         run: |
           MANIFEST=android/app/src/main/AndroidManifest.xml
-          grep -q 'android.permission.INTERNET' "$MANIFEST" || sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET"/>\n    <application#' "$MANIFEST"
-          sed -i 's/android:label="mizan"/android:label="Mizan"/' "$MANIFEST"
+          for P in INTERNET USE_BIOMETRIC; do
+            grep -q "android.permission.$P" "$MANIFEST" || sed -i "s#<application#<uses-permission android:name=\"android.permission.$P\"/>\n    <application#" "$MANIFEST"
+          done
+          sed -i 's/android:label="mizan"/android:label="ميزان"/' "$MANIFEST"
           sed -i 's/minSdk = flutter.minSdkVersion/minSdk = 24/; s/minSdkVersion flutter.minSdkVersion/minSdkVersion 24/' android/app/build.gradle*
-          grep -n 'INTERNET' "$MANIFEST"
+          MA=$(find android/app/src/main -name 'MainActivity.kt' | head -n1)
+          PKG=$(grep -m1 '^package ' "$MA" | sed 's/package //')
+          printf 'package %s\n\nimport io.flutter.embedding.android.FlutterFragmentActivity\n\nclass MainActivity : FlutterFragmentActivity()\n' "$PKG" > "$MA"
+          sed -i 's#@android:style/Theme.Light.NoTitleBar#@style/Theme.AppCompat.Light.NoActionBar#g; s#@android:style/Theme.Black.NoTitleBar#@style/Theme.AppCompat.NoActionBar#g' android/app/src/main/res/values*/styles.xml
+          cat "$MA"
+          grep -n 'permission' "$MANIFEST"
           grep -n 'minSdk' android/app/build.gradle*
 
       - run: flutter pub get
 
       # --no-shrink: ML Kit's optional language modules otherwise make R8 fail on missing classes.
-      # Optional: add a repo secret GEMINI_API_KEY to bake a default key in (not recommended for shared APKs).
       - name: Build release APK
         run: flutter build apk --release --no-shrink --target-platform android-arm64
 

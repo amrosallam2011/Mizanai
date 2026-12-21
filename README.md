@@ -1,25 +1,24 @@
-# Mizan (ميزان) – Family Wealth & Expense Engine
+# ميزان – Mizan: Family Wealth & Expense Engine
 
-Flutter app (Arabic RTL / English LTR, dark & light) with 14 screens: Dashboard, Accounts, Transactions,
-Budgets, Savings goals, Debts, Bills, Assets & net worth, Family, Financial calendar, Backup & reports,
-Cash management, AI advisor + receipt scanner, Settings.
+Flutter app (full Arabic RTL / English LTR, dark & light). Starts **empty** – you enter your own real data.
 
-## Features added in v1.1
-- **Saved on device** – everything (ledger, settings) is stored with `shared_preferences` and survives restarts.
-  Settings → *Clear all data* starts empty; *Restore demo data* reloads the sample family.
-- **Gemini advisor** – Settings → AI → paste a key from https://aistudio.google.com/apikey (stored only on the device).
-  The advisor receives a compact summary of the ledger (no name/email/phone/PIN/key); you can switch sharing off.
-  Without a key the app falls back to the built-in rules advisor.
-- **Receipt scanning** – AI tab → *Receipt scanner*: camera/gallery → ML Kit on-device OCR (Latin script) →
-  merchant / total / date / category guess → review → ledger entry.
-- **Files** – Backup tab: share/save the full JSON backup and CSV via the system share sheet; restore and CSV import
-  open the system file picker. CSV import understands bank-style headers (date, description, amount, type, account, category).
+## What's inside
+- **Accounts** with a bank picker for Yemeni banks (Yemen Kuwait Bank, Tadhamon, CAC, Kuraimi, Saba, Shamil, National Bank, …),
+  exchange companies, mobile wallets and cash. Each account has its own currency: **YER / SAR / USD**.
+- **Multi-currency ledger** – totals are converted with exchange rates you control in *Settings → Exchange rates*
+  (Yemen has different rates in Aden and Sana'a, so there is no built-in "official" rate – set yours).
+- Transactions, budgets, savings goals, debts, bills, assets, family sharing, financial calendar, cash management.
+- **Saved on the device** (`shared_preferences`).
+- **Biometric / device-credential lock** (fingerprint, face, or phone PIN) + optional app PIN.
+- **Gemini advisor** (Settings → AI: paste a key from https://aistudio.google.com/apikey).
+- **Receipt scanner** (camera/gallery → ML Kit OCR → review → ledger entry).
+- **File backup / restore** (JSON) and **CSV import/export** through the system share sheet and file picker.
 
 ## Build
-`flutter create --platforms=android --org com.mizan --project-name mizan .` then add the INTERNET permission to
-`android/app/src/main/AndroidManifest.xml`, set `minSdk 24`, and run `flutter build apk --release --no-shrink`.
-The GitHub workflow does all of this automatically (Actions → *Build Android APK* → artifact `mizan-apk`).
+GitHub Actions → *Build Android APK* → artifact `mizan-apk`. The workflow generates the Android project and patches it
+(INTERNET + USE_BIOMETRIC permissions, minSdk 24, FragmentActivity, AppCompat theme).
 
 ## Notes
-- ML Kit text recognition supports Latin script; Arabic-only receipts will need manual correction.
-- API key and PIN are kept in app storage (not encrypted). Use `flutter_secure_storage` for stronger protection.
+- ML Kit text recognition reads Latin script; Arabic-only receipts need manual correction.
+- Updating from v1.x wipes the old demo data (new storage key).
+- API key and PIN are stored in app storage (not encrypted).

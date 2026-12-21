@@ -4,11 +4,34 @@ import 'package:file_picker/file_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart' as sp;
 import 'core.dart';
 
 export 'package:image_picker/image_picker.dart' show ImageSource;
+
+// ═══════════════════════════ BIOMETRICS ═══════════════════════════
+class Bio {
+  static final LocalAuthentication _a = LocalAuthentication();
+
+  static Future<bool> available() async {
+    try {
+      return await _a.canCheckBiometrics || await _a.isDeviceSupported();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Fingerprint / face, falling back to the phone's own PIN, pattern or password.
+  static Future<bool> authenticate(String reason) async {
+    try {
+      return await _a.authenticate(localizedReason: reason, options: const AuthenticationOptions(stickyAuth: true, biometricOnly: false));
+    } catch (_) {
+      return false;
+    }
+  }
+}
 
 // ═══════════════════════════ GEMINI ═══════════════════════════
 class NoKey implements Exception {
@@ -21,10 +44,10 @@ class Gemini {
 
   static String _system(AppState s) {
     final b = StringBuffer()
-      ..writeln("You are Mizan's financial advisor inside a family finance app that keeps a double-entry ledger.")
+      ..writeln("You are Mizan's financial advisor inside a family finance app that keeps a double-entry ledger (Yemen-focused: YER, SAR and USD accounts).")
       ..writeln('Reply in the same language as the user (Arabic or English). Be concise (under about 220 words), practical and Shariah-aware (no advice involving riba).')
       ..writeln('Zakat figures are estimates: say a scholar should confirm. You are not a licensed financial advisor and never promise returns.')
-      ..writeln('Use **bold** only for key numbers. Amounts are in SAR unless stated. Base your answers only on the data below; if data is missing, say so.');
+      ..writeln('Use **bold** only for key numbers. Amounts are in the ledger currency (${s.cc}) unless stated. Base your answers only on the data below; if data is missing, say so.');
     if (s.aiShare) {
       b
         ..writeln('--- LEDGER SUMMARY ---')
@@ -112,28 +135,29 @@ class ReceiptScanner {
   }
 
   static const _cats = {
-    'Food & Groceries': ['panda', 'carrefour', 'lulu', 'tamimi', 'othaim', 'danube', 'farm', 'supermarket', 'hypermarket', 'bakery', 'grocer'],
-    'Fuel & Petrol': ['aramco', 'sasco', 'petrol', 'gasoline', 'fuel', 'adnoc', 'naft'],
-    'Restaurants & Cafes': ['restaurant', 'cafe', 'coffee', 'starbucks', 'kudu', 'albaik', 'herfy', 'mcdonald', 'burger', 'pizza', 'shawarma'],
-    'Health': ['pharmacy', 'nahdi', 'dawaa', 'clinic', 'hospital', 'medical'],
-    'Internet & Telephone': ['stc', 'mobily', 'zain', 'telecom'],
-    'Shopping': ['jarir', 'extra', 'ikea', 'centrepoint', 'h&m', 'zara', 'mall'],
+    'Food & Groceries': ['supermarket', 'hypermarket', 'bakery', 'grocer', 'mart', 'market', 'carrefour', 'panda', 'lulu'],
+    'Fuel & Petrol': ['petrol', 'gasoline', 'fuel', 'station', 'aramco', 'sasco'],
+    'Restaurants & Cafes': ['restaurant', 'cafe', 'coffee', 'burger', 'pizza', 'shawarma', 'kitchen'],
+    'Health': ['pharmacy', 'clinic', 'hospital', 'medical', 'lab'],
+    'Internet & Telephone': ['telecom', 'mobile', 'internet', 'sabafon', 'yemen mobile'],
+    'Shopping': ['mall', 'shop', 'store', 'fashion'],
   };
 
   static Receipt parse(String raw) {
     final lines = raw.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
-    final amountRe = RegExp(r'(\d{1,3}(?:[ ,]\d{3})+|\d+)[.,](\d{2})\b');
+    final amountRe = RegExp(r'(\d{1,3}(?:[ ,]\d{3})+|\d+)(?:[.,](\d{1,2}))?');
     final totalRe = RegExp(r'total|grand|amount due|balance due|net amount|to pay|الاجمالي|الإجمالي|المجموع|اجمالي');
     final skipRe = RegExp(r'sub\s*-?\s*total|excl|before|change|tendered|total\s*vat|vat\s*total|vat\s*amount|tax\s*amount|cash');
     double? best;
     var maxAll = 0.0;
     for (final l in lines) {
       final low = l.toLowerCase();
+      final isTotal = totalRe.hasMatch(low) && !skipRe.hasMatch(low);
       for (final m in amountRe.allMatches(l)) {
         final whole = m.group(1)!.replaceAll(RegExp(r'[ ,]'), '');
-        final v = double.tryParse('$whole.${m.group(2)}') ?? 0.0;
-        if (v > maxAll) maxAll = v;
-        if (totalRe.hasMatch(low) && !skipRe.hasMatch(low) && (best == null || v > best)) best = v;
+        final v = double.tryParse('$whole.${m.group(2) ?? '0'}') ?? 0.0;
+        if (v > maxAll && v < 100000000) maxAll = v;
+        if (isTotal && (best == null || v > best)) best = v;
       }
     }
     var merchant = '';

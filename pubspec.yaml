@@ -1,13 +1,15 @@
 name: mizan
 description: Mizan (ميزان) - family wealth & expense engine with double-entry accounting. Arabic/English, RTL/LTR.
 publish_to: 'none'
-version: 1.1.0+2
+version: 2.0.0+3
 
 environment:
   sdk: '>=3.3.0 <4.0.0'
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   shared_preferences: ^2.3.5
   http: ^1.2.2
@@ -16,6 +18,7 @@ dependencies:
   file_picker: ^8.1.6
   path_provider: ^2.1.5
   share_plus: ^10.1.4
+  local_auth: ^2.3.0
 
 dev_dependencies:
   flutter_test:
