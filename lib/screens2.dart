@@ -203,7 +203,9 @@ class DebtsScreen extends StatelessWidget {
       F('due', t('تاريخ الاستحقاق النهائي', 'Final due date'), kind: 'date', init: '${kToday.year + 1}-12-28'),
     ]);
     if (r == null || r['name']!.isEmpty || parseNum(r['rem']) <= 0) return;
-    final day = parseNum(r['day']).round().clamp(1, 28);
+    var day = parseNum(r['day']).round();
+    if (day < 1) day = 1;
+    if (day > 28) day = 28;
     s.debts.add(Debt(s.uid(), r['name']!, r['desc']!, r['due']!, parseNum(r['rate']), parseNum(r['orig']) > 0 ? parseNum(r['orig']) : parseNum(r['rem']), parseNum(r['rem']), parseNum(r['inst']), payDay: day));
     s.changed();
   }
