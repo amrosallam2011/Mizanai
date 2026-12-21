@@ -2,36 +2,54 @@ import 'package:flutter/material.dart';
 import 'core.dart';
 import 'widgets.dart';
 
-const cats = [
-  'Salary', 'Freelancing', 'Investments & Dividends', 'Food & Groceries', 'Restaurants & Cafes', 'Internet & Telephone', 'Fuel & Petrol',
-  'Housing & Rent', 'Entertainment & Outings', 'Subscriptions & Memberships', 'Insurance', 'Health', 'Education', 'Shopping',
-  'Debts & Installments', 'Internal Transfer', 'Cash Withdrawal (ATM)', 'Other'
-];
-Map<String, String> get catOpts => {for (final c in cats) c: c};
+Map<String, String> catOpts(AppState s) => {for (final c in kCats) c: s.catName(c)};
+Map<String, String> curOpts(AppState s) => {for (final c in kCurrencies) c: s.curName(c)};
+Map<String, String> bankOpts(AppState s) => {'': s.ar ? '— اختر البنك / الجهة —' : '— choose bank / institution —', for (final b in kBanks) b.key: s.ar ? b.ar : b.en};
 Map<String, String> accOpts(AppState s, {bool Function(Account)? only}) {
   final f = only ?? ((Account a) => a.active);
-  return {for (final a in s.accounts.where(f)) a.id: a.name};
+  return {for (final a in s.accounts.where(f)) a.id: '${a.name} (${a.cur})'};
+}
+
+bool _noAccounts(BuildContext c) {
+  if (c.s.accounts.where((a) => a.active).isEmpty) {
+    toast(c, c.t('أضف حساباً أولاً من تبويب «الحسابات المالية»', 'Add an account first (Accounts tab)'));
+    return true;
+  }
+  return false;
 }
 
 Future<void> txnForm(BuildContext c, {Txn? edit, String type = 'expense'}) async {
   final s = c.s, t = c.t;
-  if (s.accounts.where((a) => a.active).isEmpty) return;
+  if (_noAccounts(c)) return;
   final r = await askForm(c, edit == null ? t('إضافة معاملة', 'Add transaction') : t('تعديل معاملة', 'Edit transaction'), [
     F('title', t('الوصف', 'Description'), init: edit?.title ?? ''),
     F('type', t('النوع', 'Type'), opts: {'expense': t('مصروف', 'Expense'), 'income': t('دخل', 'Income'), 'transfer': t('تحويل', 'Transfer')}, init: edit?.type.name ?? type),
-    F('amount', t('المبلغ (ر.س)', 'Amount (SAR)'), kind: 'num', init: edit == null ? '' : edit.amount.toString()),
+    F('amount', t('المبلغ (بعملة الحساب)', 'Amount (in the account currency)'), kind: 'num', init: edit == null ? '' : edit.amount.toString()),
     F('account', t('الحساب', 'Account'), opts: accOpts(s), init: edit?.account ?? ''),
     F('to', t('إلى حساب (للتحويل فقط)', 'To account (transfers only)'), opts: accOpts(s), init: edit?.to ?? ''),
-    F('category', t('التصنيف', 'Category'), opts: catOpts, init: edit?.category ?? 'Other'),
-    F('date', t('التاريخ (yyyy-MM-dd)', 'Date (yyyy-MM-dd)'), init: edit?.date ?? ds(kToday)),
+    F('toAmount', t('المبلغ المستلم (للتحويل بين عملتين — اختياري)', 'Received amount (cross-currency transfer — optional)'), kind: 'num', init: edit?.toAmount?.toString() ?? ''),
+    F('category', t('التصنيف', 'Category'), opts: catOpts(s), init: edit?.category ?? 'Other'),
+    F('party', t('الجهة / المتجر (اختياري)', 'Payee / merchant (optional)'), init: edit?.party ?? ''),
+    F('date', t('التاريخ', 'Date'), kind: 'date', init: edit?.date ?? ds(kToday)),
   ]);
   if (r == null) return;
   final amt = parseNum(r['amount']);
   final tt = TType.values.byName(r['type']!);
-  if (amt <= 0 || r['title']!.isEmpty || DateTime.tryParse(r['date']!) == null) return;
-  if (tt == TType.transfer && r['to'] == r['account']) return;
+  if (amt <= 0 || r['title']!.isEmpty) {
+    toast(c, t('أدخل الوصف ومبلغاً أكبر من صفر', 'Enter a description and an amount above zero'));
+    return;
+  }
+  if (tt == TType.transfer && r['to'] == r['account']) {
+    toast(c, t('اختر حسابين مختلفين للتحويل', 'Pick two different accounts for a transfer'));
+    return;
+  }
+  final ta = parseNum(r['toAmount']);
   final x = Txn(edit?.id ?? s.uid(), r['title']!, r['date']!, tt, amt, r['account']!, r['category']!,
-      to: tt == TType.transfer ? r['to'] : null, party: edit?.party ?? '', member: edit?.member ?? 'Amro', family: edit?.family ?? false);
+      to: tt == TType.transfer ? r['to'] : null,
+      toAmount: tt == TType.transfer && ta > 0 ? ta : null,
+      party: r['party']!,
+      member: edit?.member ?? 'me',
+      family: edit?.family ?? false);
   if (edit != null) s.deleteTxn(edit);
   s.addTxn(x);
 }
@@ -39,37 +57,51 @@ Future<void> txnForm(BuildContext c, {Txn? edit, String type = 'expense'}) async
 Future<void> accountForm(BuildContext c, {Account? edit}) async {
   final s = c.s, t = c.t;
   final r = await askForm(c, edit == null ? t('حساب جديد', 'New account') : t('تعديل الحساب', 'Edit account'), [
-    F('name', t('اسم الحساب', 'Account name'), init: edit?.name ?? ''),
-    F('type', t('النوع', 'Type'), opts: {for (final e in AccType.values) e.name: s.typeName(e)}, init: edit?.type.name ?? 'checking'),
-    if (edit == null) F('bal', t('الرصيد الافتتاحي (ر.س)', 'Opening balance (SAR)'), kind: 'num', init: '0'),
-    F('owner', t('المالك', 'Owner'), init: edit?.owner ?? 'Amro'),
-    F('desc', t('وصف', 'Description'), init: edit?.desc ?? ''),
+    F('bank', t('البنك / الجهة', 'Bank / institution'), opts: bankOpts(s), init: edit?.bank ?? ''),
+    F('name', t('اسم الحساب (اختياري — يُستخدم اسم البنك إن تركته فارغاً)', 'Account name (optional — the bank name is used if empty)'), init: edit?.name ?? ''),
+    F('type', t('نوع الحساب', 'Account type'), opts: {for (final e in AccType.values) e.name: s.typeName(e)}, init: edit?.type.name ?? 'checking'),
+    if (edit == null) F('cur', t('عملة الحساب', 'Account currency'), opts: curOpts(s), init: s.cc),
+    if (edit == null) F('bal', t('الرصيد الحالي 
+ (الافتتاحي)', 'Current balance (opening)'), kind: 'num', init: '0'),
+    F('owner', t('المالك', 'Owner'), init: edit?.owner ?? s.uname),
+    F('desc', t('ملاحظات', 'Notes'), init: edit?.desc ?? ''),
   ]);
-  if (r == null || r['name']!.isEmpty) return;
+  if (r == null) return;
   final type = AccType.values.byName(r['type']!);
+  final bank = r['bank']!;
+  var name = r['name']!;
+  if (name.isEmpty) name = bank.isNotEmpty ? s.bankName(bank) : s.typeName(type);
   if (edit != null) {
     edit
-      ..name = r['name']!
+      ..name = name
+      ..bank = bank
       ..owner = r['owner']!
       ..desc = r['desc']!
       ..type = type;
   } else {
-    s.accounts.add(Account(s.uid(), r['name']!, r['owner']!, type, parseNum(r['bal']), r['desc']!));
+    s.accounts.add(Account(s.uid(), name, r['owner']!, type, parseNum(r['bal']), r['desc']!, cur: r['cur']!, bank: bank));
+    s.log('إضافة حساب $name', 'account added: $name');
   }
   s.changed();
 }
 
 Future<void> transferForm(BuildContext c, {Account? from}) async {
   final s = c.s, t = c.t;
-  final r = await askForm(c, t('إجراء تحويل داخلي', 'Internal transfer'), [
+  if (_noAccounts(c)) return;
+  final r = await askForm(c, t('تحويل بين حساباتي', 'Transfer between my accounts'), [
     F('from', t('من حساب', 'From'), opts: accOpts(s), init: from?.id ?? ''),
     F('to', t('إلى حساب', 'To'), opts: accOpts(s)),
-    F('amount', t('المبلغ (ر.س)', 'Amount (SAR)'), kind: 'num'),
+    F('amount', t('المبلغ (بعملة حساب المصدر)', 'Amount (in the source account currency)'), kind: 'num'),
+    F('toAmount', t('المبلغ المستلم (إن اختلفت العملة — اختياري)', 'Received amount (if currencies differ — optional)'), kind: 'num'),
   ]);
   if (r == null) return;
   final amt = parseNum(r['amount']);
-  if (amt <= 0 || r['from'] == r['to']) return;
-  s.addTxn(Txn(s.uid(), t('تحويل داخلي', 'Internal transfer'), ds(kToday), TType.transfer, amt, r['from']!, 'Internal Transfer', to: r['to']));
+  if (amt <= 0 || r['from'] == r['to']) {
+    toast(c, t('أدخل مبلغاً واختر حسابين مختلفين', 'Enter an amount and pick two different accounts'));
+    return;
+  }
+  final ta = parseNum(r['toAmount']);
+  s.addTxn(Txn(s.uid(), t('تحويل داخلي', 'Internal transfer'), ds(kToday), TType.transfer, amt, r['from']!, 'Internal Transfer', to: r['to'], toAmount: ta > 0 ? ta : null));
 }
 
 bool _isCash(Account a) => a.active && a.type == AccType.cash;
@@ -77,20 +109,23 @@ bool _isCash(Account a) => a.active && a.type == AccType.cash;
 Future<void> cashWithdrawForm(BuildContext c) async {
   final s = c.s, t = c.t;
   final wallets = accOpts(s, only: _isCash);
-  if (wallets.isEmpty) {
-    toast(c, t('أضف محفظة نقدية أولاً', 'Add a cash wallet first'));
+  final banks = accOpts(s, only: (a) => a.active && a.type != AccType.cash && a.type != AccType.credit);
+  if (wallets.isEmpty || banks.isEmpty) {
+    toast(c, t('أضف حساباً بنكياً ومحفظة نقدية (كاش) أولاً', 'Add a bank account and a cash wallet first'));
     return;
   }
   final r = await askForm(c, t('تسجيل سحب كاش', 'Record cash withdrawal'), [
-    F('title', t('الوصف', 'Description'), init: 'ATM Withdrawal'),
-    F('from', t('من حساب بنكي', 'From bank account'), opts: accOpts(s, only: (a) => a.active && a.type != AccType.cash && a.type != AccType.credit)),
+    F('title', t('الوصف', 'Description'), init: t('سحب نقدي', 'Cash withdrawal')),
+    F('from', t('من حساب بنكي', 'From bank account'), opts: banks),
     F('to', t('إلى المحفظة النقدية', 'To cash wallet'), opts: wallets),
-    F('amount', t('المبلغ (ر.س)', 'Amount (SAR)'), kind: 'num'),
+    F('amount', t('المبلغ (بعملة الحساب البنكي)', 'Amount (in the bank account currency)'), kind: 'num'),
+    F('toAmount', t('المبلغ المستلم (إن اختلفت العملة — اختياري)', 'Received amount (if currencies differ — optional)'), kind: 'num'),
   ]);
   if (r == null) return;
   final amt = parseNum(r['amount']);
   if (amt <= 0) return;
-  s.addTxn(Txn(s.uid(), r['title']!.isEmpty ? 'ATM Withdrawal' : r['title']!, ds(kToday), TType.transfer, amt, r['from']!, 'Cash Withdrawal (ATM)', to: r['to']));
+  final ta = parseNum(r['toAmount']);
+  s.addTxn(Txn(s.uid(), r['title']!.isEmpty ? t('سحب نقدي', 'Cash withdrawal') : r['title']!, ds(kToday), TType.transfer, amt, r['from']!, 'Cash Withdrawal (ATM)', to: r['to'], toAmount: ta > 0 ? ta : null));
 }
 
 Future<void> cashSpendForm(BuildContext c) async {
@@ -102,32 +137,62 @@ Future<void> cashSpendForm(BuildContext c) async {
   }
   final r = await askForm(c, t('صرف نقدي', 'Cash spending'), [
     F('title', t('الوصف', 'Description')),
-    F('amount', t('المبلغ (ر.س)', 'Amount (SAR)'), kind: 'num'),
-    F('category', t('التصنيف', 'Category'), opts: catOpts, init: 'Food & Groceries'),
+    F('amount', t('المبلغ', 'Amount'), kind: 'num'),
+    F('category', t('التصنيف', 'Category'), opts: catOpts(s), init: 'Food & Groceries'),
     F('wallet', t('المحفظة', 'Wallet'), opts: wallets),
+    F('date', t('التاريخ', 'Date'), kind: 'date', init: ds(kToday)),
   ]);
   if (r == null) return;
   final amt = parseNum(r['amount']);
   if (amt <= 0 || r['title']!.isEmpty) return;
-  s.addTxn(Txn(s.uid(), r['title']!, ds(kToday), TType.expense, amt, r['wallet']!, r['category']!));
+  s.addTxn(Txn(s.uid(), r['title']!, r['date']!, TType.expense, amt, r['wallet']!, r['category']!));
 }
 
 Future<void> cashWalletForm(BuildContext c) async {
   final s = c.s, t = c.t;
   final r = await askForm(c, t('إضافة محفظة نقدية جديدة', 'Add new cash wallet'), [
-    F('name', t('اسم المحفظة', 'Wallet name')),
-    F('bal', t('الرصيد الحالي (ر.س)', 'Current balance (SAR)'), kind: 'num', init: '0'),
+    F('name', t('اسم المحفظة', 'Wallet name'), init: t('محفظة نقدية', 'Cash wallet')),
+    F('cur', t('العملة', 'Currency'), opts: curOpts(s), init: s.cc),
+    F('bal', t('المبلغ الحالي', 'Current amount'), kind: 'num', init: '0'),
   ]);
   if (r == null || r['name']!.isEmpty) return;
-  s.accounts.add(Account(s.uid(), r['name']!, 'Amro', AccType.cash, parseNum(r['bal']), 'Physical cash wallet'));
+  s.accounts.add(Account(s.uid(), r['name']!, s.uname, AccType.cash, parseNum(r['bal']), '', cur: r['cur']!, bank: 'cash'));
   s.changed();
 }
 
 Future<void> reconcileForm(BuildContext c, Account a) async {
   final s = c.s, t = c.t;
   final r = await askForm(c, '${t('جرد ومطابقة', 'Count & reconcile')} – ${a.name}', [
-    F('v', t('المبلغ الفعلي الموجود (ر.س)', 'Actual counted amount (SAR)'), kind: 'num', init: a.bal.toString()),
+    F('v', '${t('المبلغ الفعلي الموجود', 'Actual amount')} (${a.cur})', kind: 'num', init: a.bal.toString()),
   ]);
   if (r == null) return;
   s.reconcile(a, parseNum(r['v']));
+}
+
+Future<void> payBillForm(BuildContext c, Bill b) async {
+  final s = c.s, t = c.t;
+  if (_noAccounts(c)) return;
+  final main = s.mainAccount!;
+  final r = await askForm(c, '${t('تسجيل سداد', 'Record payment')} – ${b.name}', [
+    F('account', t('الدفع من حساب', 'Pay from account'), opts: accOpts(s), init: main.id),
+    F('amount', t('المبلغ المدفوع (بعملة الحساب)', 'Amount paid (in the account currency)'), kind: 'num', init: s.convert(b.amount, s.cc, main.cur).toStringAsFixed(2)),
+  ]);
+  if (r == null || parseNum(r['amount']) <= 0) return;
+  final a = s.acc(r['account']);
+  if (a == null) return;
+  s.payBill(b, a, parseNum(r['amount']));
+}
+
+Future<void> payDebtForm(BuildContext c, Debt d) async {
+  final s = c.s, t = c.t;
+  if (_noAccounts(c)) return;
+  final main = s.mainAccount!;
+  final r = await askForm(c, '${t('سداد قسط', 'Instalment payment')} – ${d.name}', [
+    F('account', t('الدفع من حساب', 'Pay from account'), opts: accOpts(s), init: main.id),
+    F('amount', t('المبلغ المدفوع (بعملة الحساب)', 'Amount paid (in the account currency)'), kind: 'num', init: s.convert(d.installment, s.cc, main.cur).toStringAsFixed(2)),
+  ]);
+  if (r == null || parseNum(r['amount']) <= 0) return;
+  final a = s.acc(r['account']);
+  if (a == null) return;
+  s.payInstallment(d, a, parseNum(r['amount']));
 }

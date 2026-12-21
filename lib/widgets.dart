@@ -161,7 +161,7 @@ class Meter extends StatelessWidget {
   @override
   Widget build(BuildContext c) => ClipRRect(
       borderRadius: BorderRadius.circular(20),
-      child: LinearProgressIndicator(value: v.clamp(0.0, 1.0).toDouble(), minHeight: h, backgroundColor: c.p.card2, valueColor: AlwaysStoppedAnimation(color)));
+      child: LinearProgressIndicator(value: v.isNaN ? 0.0 : v.clamp(0.0, 1.0).toDouble(), minHeight: h, backgroundColor: c.p.card2, valueColor: AlwaysStoppedAnimation(color)));
 }
 
 class Pick extends StatelessWidget {
@@ -283,9 +283,9 @@ class AppFooter extends StatelessWidget {
       child: Column(children: [
         Divider(color: c.p.border),
         const SizedBox(height: 8),
-        Tx('${c.t('محرك إدارة الثروة والمصروفات العائلية', 'Family wealth & expense engine')} · MIZAN · ${c.t('ميزان', 'Mizan')}', size: 12, muted: true, align: TextAlign.center),
+        Tx('${c.t('محرك إدارة الثروة والمصروفات العائلية', 'Family wealth & expense engine')} · ${c.t('ميزان', 'Mizan')}', size: 12, muted: true, align: TextAlign.center),
         const SizedBox(height: 4),
-        Tx('${c.t('قيد محاسبي مزدوج متوازن', 'Balanced double-entry')} · ${c.t('نظام الحسابات اللامركزية والأسرية', 'Decentralised & family accounts')}', size: 12, muted: true, align: TextAlign.center),
+        Tx(c.t('قيد محاسبي مزدوج متوازن · بياناتك محفوظة على جهازك', 'Balanced double-entry · your data stays on your device'), size: 12, muted: true, align: TextAlign.center),
       ]));
 }
 
@@ -320,6 +320,7 @@ Future<bool> confirmBox(BuildContext c, String msg) async {
   return r == true;
 }
 
+/// kind: 'text' | 'num' | 'multi' | 'date' (date picker, stored as yyyy-MM-dd). Fields with [opts] render as dropdowns.
 class F {
   final String k, label, kind, init;
   final Map<String, String>? opts;
@@ -348,6 +349,16 @@ Future<Map<String, String>?> askForm(BuildContext context, String title, List<F>
                   const SizedBox(height: 6),
                   if (f.opts != null)
                     Pick(value: pick[f.k]!, opts: f.opts!, onChanged: (v) => set(() => pick[f.k] = v))
+                  else if (f.kind == 'date')
+                    TextField(
+                        controller: ctrls[f.k],
+                        readOnly: true,
+                        decoration: const InputDecoration(suffixIcon: Icon(Icons.calendar_month_outlined)),
+                        onTap: () async {
+                          final init = DateTime.tryParse(ctrls[f.k]!.text) ?? kToday;
+                          final d = await showDatePicker(context: ctx, initialDate: init, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                          if (d != null) set(() => ctrls[f.k]!.text = ds(d));
+                        })
                   else
                     TextField(
                         controller: ctrls[f.k],
@@ -364,12 +375,13 @@ Future<Map<String, String>?> askForm(BuildContext context, String title, List<F>
 // ───────────────────── Transaction tile ─────────────────────
 Widget txnTile(BuildContext c, Txn x) {
   final s = c.s;
+  final from = s.acc(x.account);
   final isIn = x.type == TType.income, isEx = x.type == TType.expense;
   final toCash = x.type == TType.transfer && s.acc(x.to)?.type == AccType.cash;
   final color = isIn ? Pal.green : isEx ? Pal.red : (toCash ? Pal.amber : Pal.blue);
   final icon = isIn ? Icons.south_west : isEx ? Icons.north_east : (toCash ? Icons.account_balance_wallet_outlined : Icons.swap_horiz);
-  final amt = (isIn ? '+ ' : isEx ? '- ' : '') + s.sar(x.amount);
-  final meta = [s.dg(x.date), s.acc(x.account)?.name ?? '', x.category, if (x.party.isNotEmpty) x.party].join(' · ');
+  final amt = (isIn ? '+ ' : isEx ? '- ' : '') + s.accFmt(from, x.amount);
+  final meta = [s.dg(x.date), from?.name ?? '', s.catName(x.category), if (x.party.isNotEmpty) x.party].where((e) => e.isNotEmpty).join(' · ');
   return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -379,7 +391,7 @@ Widget txnTile(BuildContext c, Txn x) {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Tx(x.title, w: bold, lines: 2),
           const SizedBox(height: 3),
-          Tx(meta, size: 11.5, muted: true, mono: true),
+          Tx(meta, size: 11.5, muted: true),
           if (x.family) ...[const SizedBox(height: 6), Tag(c.t('[أسري]', '[Family]'), Pal.blue)],
         ])),
         const SizedBox(width: 8),
