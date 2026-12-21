@@ -61,8 +61,7 @@ Future<void> accountForm(BuildContext c, {Account? edit}) async {
     F('name', t('اسم الحساب (اختياري — يُستخدم اسم البنك إن تركته فارغاً)', 'Account name (optional — the bank name is used if empty)'), init: edit?.name ?? ''),
     F('type', t('نوع الحساب', 'Account type'), opts: {for (final e in AccType.values) e.name: s.typeName(e)}, init: edit?.type.name ?? 'checking'),
     if (edit == null) F('cur', t('عملة الحساب', 'Account currency'), opts: curOpts(s), init: s.cc),
-    if (edit == null) F('bal', t('الرصيد الحالي 
- (الافتتاحي)', 'Current balance (opening)'), kind: 'num', init: '0'),
+    if (edit == null) F('bal', t('الرصيد الحالي (الافتتاحي)', 'Current balance (opening)'), kind: 'num', init: '0'),
     F('owner', t('المالك', 'Owner'), init: edit?.owner ?? s.uname),
     F('desc', t('ملاحظات', 'Notes'), init: edit?.desc ?? ''),
   ]);
