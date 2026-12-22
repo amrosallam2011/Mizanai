@@ -11,10 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # JDK 21: the Android lint tools use Java 21 APIs (List.removeLast) and crash on 17.
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - uses: subosito/flutter-action@v2
         with:
@@ -28,7 +29,7 @@ jobs:
       - name: Remove default template test
         run: rm -rf test
 
-      # Permissions, minSdk, biometrics (FragmentActivity + AppCompat), R8 + compileSdk fixes.
+      # Permissions, minSdk, biometrics (FragmentActivity + AppCompat), R8 / compileSdk / lint fixes.
       - name: Patch Android project
         run: python3 tools/patch_android.py
 

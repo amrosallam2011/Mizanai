@@ -7,7 +7,8 @@ What it does:
   2. app/build.gradle(.kts): minSdk 24 (ML Kit), release build without R8 shrinking + keep rules
      (ML Kit's optional language modules otherwise make R8 fail with "Missing class ...").
   3. MainActivity -> FlutterFragmentActivity and AppCompat launch theme (required by local_auth).
-  4. Root build.gradle(.kts): force compileSdk 36 on every plugin module (newer AndroidX libraries require it).
+  4. Root build.gradle(.kts): force compileSdk 36 on every plugin module (newer AndroidX libraries require it)
+     and disable the release-time `lintVital*` tasks (they crash on some plugin sources and are not needed for an APK).
 """
 import glob
 import os
@@ -68,8 +69,13 @@ for f in glob.glob('android/app/src/main/res/values*/styles.xml'):
     write(f, s)
     print(f, 'patched')
 
-# 4) Root Gradle: compileSdk for every plugin module ------------------------------
+# 4) Root Gradle: compileSdk for every plugin module + no lintVital ---------------
 KTS_HOOK = '''subprojects {
+    tasks.configureEach {
+        if (name.startsWith("lintVital")) {
+            enabled = false
+        }
+    }
     afterEvaluate {
         val ext = extensions.findByName("android")
         if (ext != null && project.name != "app") {
@@ -88,6 +94,11 @@ KTS_HOOK = '''subprojects {
 '''.replace('__SDK__', COMPILE_SDK)
 
 GROOVY_HOOK = '''subprojects {
+    tasks.configureEach { task ->
+        if (task.name.startsWith('lintVital')) {
+            task.enabled = false
+        }
+    }
     afterEvaluate { project ->
         if (project.hasProperty('android') && project.name != 'app') {
             try {
