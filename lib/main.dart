@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core.dart';
 import 'widgets.dart';
+import 'actions.dart';
 import 'integrations.dart';
 import 'screens1.dart';
 import 'screens2.dart';
@@ -55,29 +56,24 @@ class _MizanAppState extends State<MizanApp> {
       }));
 }
 
-// ───────────── tab registry ─────────────
-class TabDef {
-  final String ar, en;
-  final IconData icon;
-  final Widget Function() build;
-  const TabDef(this.ar, this.en, this.icon, this.build);
-}
-
-final tabs = <TabDef>[
-  TabDef('لوحة التحكم', 'Dashboard', Icons.dashboard_outlined, () => const DashboardScreen()),
-  TabDef('الحسابات المالية', 'Accounts', Icons.apartment, () => const AccountsScreen()),
-  TabDef('المعاملات', 'Transactions', Icons.swap_horiz, () => const TransactionsScreen()),
-  TabDef('الميزانيات والحدود', 'Budgets', Icons.pie_chart_outline, () => const BudgetsScreen()),
-  TabDef('أهداف الادخار', 'Goals', Icons.savings_outlined, () => const GoalsScreen()),
-  TabDef('الديون والقروض', 'Debts', Icons.layers_outlined, () => const DebtsScreen()),
-  TabDef('الفواتير والاشتراكات', 'Bills', Icons.account_balance_wallet_outlined, () => const BillsScreen()),
-  TabDef('الأصول وصافي الثروة', 'Assets', Icons.business_outlined, () => const AssetsScreen()),
-  TabDef('المصاريف الأسرية', 'Family', Icons.groups_outlined, () => const FamilyScreen()),
-  TabDef('التقويم المالي', 'Calendar', Icons.calendar_month_outlined, () => const CalendarScreen()),
-  TabDef('النسخ والتقارير', 'Backup & reports', Icons.storage_outlined, () => const BackupScreen()),
-  TabDef('إدارة النقدية (الكاش)', 'Cash', Icons.payments_outlined, () => const CashScreen()),
-  TabDef('المستشار الذكي', 'AI advisor', Icons.auto_awesome, () => const AiScreen()),
-  TabDef('الإعدادات', 'Settings', Icons.settings_outlined, () => const SettingsScreen()),
+// ───────────── screen registry (index = tab number used by s.go) ─────────────
+// 0 dashboard, 1 accounts, 2 transactions, 3 budgets, 4 goals, 5 debts, 6 bills, 7 assets,
+// 8 family, 9 calendar, 10 backup & reports, 11 cash, 12 AI advisor, 13 settings
+final screens = <Widget Function()>[
+  () => const DashboardScreen(),
+  () => const AccountsScreen(),
+  () => const TransactionsScreen(),
+  () => const BudgetsScreen(),
+  () => const GoalsScreen(),
+  () => const DebtsScreen(),
+  () => const BillsScreen(),
+  () => const AssetsScreen(),
+  () => const FamilyScreen(),
+  () => const CalendarScreen(),
+  () => const BackupScreen(),
+  () => const CashScreen(),
+  () => const AiScreen(),
+  () => const SettingsScreen(),
 ];
 
 class Shell extends StatelessWidget {
@@ -91,14 +87,14 @@ class Shell extends StatelessWidget {
           bottom: false,
           child: Column(children: [
             const _Header(),
-            const _TabsBar(),
-            Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 180), child: KeyedSubtree(key: ValueKey(s.tab), child: tabs[s.tab].build()))),
+            Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 180), child: KeyedSubtree(key: ValueKey(s.tab), child: screens[s.tab]()))),
           ])),
       bottomNavigationBar: const _BottomBar(),
     );
   }
 }
 
+// ───────────── header ─────────────
 class _Header extends StatelessWidget {
   const _Header();
   @override
@@ -106,7 +102,7 @@ class _Header extends StatelessWidget {
     final s = context.s, p = context.p;
     final hasAlerts = s.debts.isNotEmpty || s.shared.any((e) => !e.settled) || s.bills.any((b) => b.active && DateTime.parse(b.due).difference(kToday).inDays <= 30);
     return Container(
-        padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 8, 10),
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 6, 10),
         decoration: BoxDecoration(color: p.card, border: Border(bottom: BorderSide(color: p.border))),
         child: Row(children: [
           Expanded(
@@ -114,7 +110,7 @@ class _Header extends StatelessWidget {
                   fit: BoxFit.scaleDown,
                   alignment: AlignmentDirectional.centerStart,
                   child: InkWell(
-                      onTap: () => s.go(13),
+                      onTap: () => s.go(0),
                       child: Row(children: [
                         Container(width: 40, height: 40, alignment: Alignment.center, decoration: BoxDecoration(color: Pal.green, borderRadius: BorderRadius.circular(12)), child: Text(s.ar ? 'م' : 'M', style: const TextStyle(color: Colors.white, fontWeight: bold, fontSize: 20))),
                         const SizedBox(width: 10),
@@ -139,6 +135,7 @@ class _Header extends StatelessWidget {
             s.dark = !s.dark;
             s.changed();
           }, color: Pal.amber),
+          IconBtn(Icons.settings_outlined, () => s.go(13), color: s.tab == 13 ? Pal.green : null),
         ]));
   }
 
@@ -208,71 +205,188 @@ class _Header extends StatelessWidget {
   }
 }
 
-class _TabsBar extends StatefulWidget {
-  const _TabsBar();
-  @override
-  State<_TabsBar> createState() => _TabsBarState();
-}
-
-class _TabsBarState extends State<_TabsBar> {
-  final keys = List.generate(tabs.length, (_) => GlobalKey());
-  int last = -1;
-  @override
-  Widget build(BuildContext context) {
-    final s = context.s, p = context.p;
-    if (last != s.tab) {
-      last = s.tab;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final k = keys[s.tab].currentContext;
-        if (k != null) Scrollable.ensureVisible(k, duration: const Duration(milliseconds: 250), alignment: .5);
-      });
-    }
-    return Container(
-        height: 58,
-        decoration: BoxDecoration(color: p.card, border: Border(bottom: BorderSide(color: p.border))),
-        child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            child: Row(children: [
-              for (var i = 0; i < tabs.length; i++)
-                Padding(
-                    key: keys[i],
-                    padding: const EdgeInsetsDirectional.only(end: 8),
-                    child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () => s.go(i),
-                        child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(color: s.tab == i ? Pal.green : Colors.transparent, borderRadius: BorderRadius.circular(14)),
-                            child: Row(children: [
-                              Icon(tabs[i].icon, size: 17, color: s.tab == i ? Colors.white : p.muted),
-                              const SizedBox(width: 7),
-                              Text(s.ar ? tabs[i].ar : tabs[i].en, style: TextStyle(fontWeight: bold, fontSize: 13, color: s.tab == i ? Colors.white : p.muted)),
-                            ])))),
-            ])));
-  }
-}
-
+// ───────────── bottom bar: dashboard · accounts · (+) · transactions · more ─────────────
 class _BottomBar extends StatelessWidget {
   const _BottomBar();
+
+  Widget _item(BuildContext c, IconData icon, String label, bool on, VoidCallback tap) {
+    final p = c.p;
+    final color = on ? Pal.green : p.muted;
+    return Expanded(
+        child: InkWell(
+            onTap: tap,
+            child: Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 6),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(icon, size: 27, color: color),
+                  const SizedBox(height: 5),
+                  Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, fontWeight: bold, color: color)),
+                ]))));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final s = context.s, p = context.p;
+    final s = context.s, p = context.p, t = context.t;
+    final moreOn = s.tab > 2;
     return Container(
         decoration: BoxDecoration(color: p.card, border: Border(top: BorderSide(color: p.border))),
         child: SafeArea(
             top: false,
             child: SizedBox(
-                height: 54,
-                child: Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
-                  IconBtn(Icons.dashboard_outlined, () => s.go(0), color: s.tab == 0 ? Pal.green : null, size: 24),
-                  IconBtn(Icons.chat_bubble_outline, () => s.go(12), color: s.tab == 12 ? Pal.green : null, size: 24),
-                  IconBtn(Icons.add_circle_outline, () => s.go(2), color: s.tab == 2 ? Pal.green : null, size: 28),
-                  IconBtn(Icons.folder_open_outlined, () => s.go(10), color: s.tab == 10 ? Pal.green : null, size: 24),
-                  IconBtn(Icons.bar_chart, () => s.go(3), color: s.tab == 3 ? Pal.green : null, size: 24),
+                height: 66,
+                child: Row(children: [
+                  _item(context, Icons.dashboard_outlined, t('لوحة التحكم', 'Dashboard'), s.tab == 0, () => s.go(0)),
+                  _item(context, Icons.apartment, t('الحسابات المالية', 'Accounts'), s.tab == 1, () => s.go(1)),
+                  Expanded(
+                      child: Transform.translate(
+                          offset: const Offset(0, -18),
+                          child: Center(
+                              child: GestureDetector(
+                                  onTap: () => showQuickAdd(context),
+                                  child: Container(
+                                      width: 62,
+                                      height: 62,
+                                      decoration: BoxDecoration(
+                                          color: Pal.green,
+                                          shape: BoxShape.circle,
+                                          border: Border.all(color: p.card, width: 4),
+                                          boxShadow: [BoxShadow(color: tint(Pal.green, .45), blurRadius: 18, spreadRadius: 1)]),
+                                      child: const Icon(Icons.add, color: Colors.white, size: 34)))))),
+                  _item(context, Icons.swap_horiz, t('المعاملات', 'Transactions'), s.tab == 2, () => s.go(2)),
+                  _item(context, Icons.apps_rounded, t('المزيد', 'More'), moreOn, () => showMore(context)),
                 ]))));
   }
+}
+
+/// The "+" button: quick actions.
+void showQuickAdd(BuildContext c) {
+  final s = c.s, p = c.p, t = c.t;
+  final acts = <(IconData, Color, String, VoidCallback)>[
+    (Icons.north_east, Pal.red, t('تسجيل مصروف', 'Record expense'), () => txnForm(c)),
+    (Icons.south_west, Pal.green, t('تسجيل دخل', 'Record income'), () => txnForm(c, type: 'income')),
+    (Icons.swap_horiz, Pal.blue, t('تحويل بين حساباتي', 'Transfer between my accounts'), () => transferForm(c)),
+    (Icons.account_balance_wallet_outlined, Pal.amber, t('تسجيل سحب كاش', 'Record cash withdrawal'), () => cashWithdrawForm(c)),
+    (Icons.document_scanner_outlined, Pal.violet, t('مسح إيصال', 'Scan a receipt'), () => s.go(12)),
+    (Icons.add_business_outlined, Pal.teal, t('إضافة حساب جديد', 'Add a new account'), () => accountForm(c)),
+  ];
+  showModalBottomSheet(
+      context: c,
+      backgroundColor: p.card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (ctx) => SafeArea(
+          child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Container(width: 48, height: 5, decoration: BoxDecoration(color: p.border, borderRadius: BorderRadius.circular(3))),
+                const SizedBox(height: 14),
+                Align(alignment: AlignmentDirectional.centerStart, child: Tx(t('إضافة سريعة', 'Quick add'), size: 18, w: bold)),
+                const SizedBox(height: 8),
+                for (final a in acts)
+                  ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: IconBox(a.$1, a.$2, size: 42),
+                      title: Tx(a.$3, w: semi),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        a.$4();
+                      }),
+              ]))));
+}
+
+/// "More": every section of the app in a grid.
+void showMore(BuildContext c) {
+  final s = c.s, p = c.p, t = c.t;
+  // (icon, tab index, title ar, title en, subtitle ar, subtitle en) — order: right column first in Arabic.
+  final items = <(IconData, int, String, String, String, String)>[
+    (Icons.pie_chart_outline, 3, 'الميزانيات والحدود', 'Budgets & limits', 'تتبع سقف المصروفات', 'Track spending caps'),
+    (Icons.savings_outlined, 4, 'أهداف الادخار', 'Savings goals', 'حصالة الأهداف المالية', 'Your financial goals'),
+    (Icons.layers_outlined, 5, 'الديون والقروض', 'Debts & loans', 'سجل الديون والالتزامات', 'Debts & obligations'),
+    (Icons.account_balance_wallet_outlined, 6, 'الفواتير والاشتراكات', 'Bills & subscriptions', 'الفواتير المتكررة', 'Recurring bills'),
+    (Icons.apartment, 7, 'الأصول وصافي الثروة', 'Assets & net worth', 'المقتنيات والأصول', 'Property & assets'),
+    (Icons.groups_outlined, 8, 'المصاريف الأسرية', 'Family expenses', 'إدارة ميزانية الأسرة', 'Family budget'),
+    (Icons.calendar_month_outlined, 9, 'التقويم المالي', 'Financial calendar', 'جدول التدفقات والمواعيد', 'Cash flows & due dates'),
+    (Icons.payments_outlined, 11, 'إدارة النقدية (الكاش)', 'Cash management', 'النقدية والخزائن', 'Cash & wallets'),
+    (Icons.storage_outlined, 10, 'النسخ والتقارير', 'Backup & reports', 'تصدير واستيراد البيانات', 'Export & import data'),
+    (Icons.auto_awesome, 12, 'المستشار الذكي والمحادثة', 'AI advisor & chat', 'المستشار المالي الذكي', 'Smart financial advisor'),
+    (Icons.settings_outlined, 13, 'الإعدادات', 'Settings', 'إعدادات النظام والعملة', 'System & currency settings'),
+  ];
+  showModalBottomSheet(
+      context: c,
+      isScrollControlled: true,
+      backgroundColor: p.card,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(30))),
+      builder: (ctx) => SafeArea(
+          child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Container(width: 48, height: 5, decoration: BoxDecoration(color: p.border, borderRadius: BorderRadius.circular(3))),
+                const SizedBox(height: 16),
+                Row(children: [
+                  Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      const Icon(Icons.circle, size: 10, color: Pal.green),
+                      const SizedBox(width: 8),
+                      Expanded(child: Tx(t('أقسام وتطبيقات ميزان', 'Mizan sections & tools'), size: 20, w: bold)),
+                    ]),
+                    const SizedBox(height: 4),
+                    Tx(t('الوصول السريع لجميع الأدوات المالية', 'Quick access to all financial tools'), size: 13, muted: true),
+                  ])),
+                  IconBtn(Icons.close, () => Navigator.pop(ctx), size: 26),
+                ]),
+                const Divider(height: 28),
+                GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    crossAxisSpacing: 12,
+                    mainAxisSpacing: 12,
+                    childAspectRatio: 2.15,
+                    children: [
+                      for (final it in items)
+                        InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              s.go(it.$2);
+                            },
+                            child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                    color: s.tab == it.$2 ? tint(Pal.green, .08) : p.card,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: s.tab == it.$2 ? Pal.green : p.border)),
+                                child: Row(children: [
+                                  Container(
+                                      width: 44,
+                                      height: 44,
+                                      decoration: BoxDecoration(color: p.card2, borderRadius: BorderRadius.circular(14), border: Border.all(color: p.border)),
+                                      child: Icon(it.$1, size: 22, color: p.text)),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                      child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Tx(t(it.$3, it.$4), size: 13, w: bold, lines: 1),
+                                    const SizedBox(height: 2),
+                                    Tx(t(it.$5, it.$6), size: 11, muted: true, lines: 1),
+                                  ])),
+                                ]))),
+                    ]),
+                const SizedBox(height: 16),
+                Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(22), border: Border.all(color: p.border)),
+                    child: Row(children: [
+                      const Icon(Icons.verified_user_outlined, color: Pal.green),
+                      const SizedBox(width: 10),
+                      Expanded(child: Tx(t('نظام مالي محلي وآمن', 'Local & secure finance system'), w: semi, size: 13)),
+                      TextButton(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            s.go(13);
+                          },
+                          child: Text(t('الإعدادات', 'Settings'), style: const TextStyle(color: Pal.green, fontWeight: bold))),
+                    ])),
+              ]))));
 }
 
 // ───────────── App lock: biometric first, PIN as an option ─────────────
