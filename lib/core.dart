@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'world.dart';
+
+export 'world.dart';
 
 final DateTime kToday = _today();
 DateTime _today() {
@@ -66,38 +69,6 @@ const monthsEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July'
 const daysAr = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 const daysEn = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-// ───────────────────── Currencies & Yemeni banks ─────────────────────
-const kCurrencies = ['YER', 'SAR', 'USD'];
-
-class Bank {
-  final String key, ar, en;
-  const Bank(this.key, this.ar, this.en);
-}
-
-// Banks listed by the Central Bank of Yemen / public bank lists, plus generic institution types.
-const kBanks = [
-  Bank('ykb', 'بنك اليمن والكويت للتجارة والاستثمار', 'Yemen Kuwait Bank for Trade & Investment'),
-  Bank('tib', 'بنك التضامن الإسلامي الدولي', 'Tadhamon International Islamic Bank'),
-  Bank('nby', 'البنك الأهلي اليمني', 'National Bank of Yemen'),
-  Bank('iby', 'البنك الدولي اليمني', 'International Bank of Yemen'),
-  Bank('ycb', 'البنك التجاري اليمني', 'Yemen Commercial Bank'),
-  Bank('saba', 'بنك سبأ الإسلامي', 'Saba Islamic Bank'),
-  Bank('shamil', 'بنك شامل اليمن والبحرين', 'Shamil Bank of Yemen & Bahrain'),
-  Bank('amal', 'بنك الأمل للتمويل الأصغر', 'Al-Amal Microfinance Bank'),
-  Bank('kuraimi', 'بنك الكريمي الإسلامي للتمويل الأصغر', 'Al-Kuraimi Islamic Microfinance Bank'),
-  Bank('qutaibi', 'بنك القطيبي الإسلامي للتمويل الأصغر', 'Al-Qutaibi Islamic Microfinance Bank'),
-  Bank('ybrd', 'بنك اليمن للإنشاء والتعمير', 'Yemen Bank for Reconstruction & Development'),
-  Bank('cac', 'بنك التسليف التعاوني والزراعي (كاك بنك)', 'Cooperative & Agricultural Credit Bank (CAC Bank)'),
-  Bank('ibyf', 'البنك الإسلامي اليمني للتمويل والاستثمار', 'Islamic Bank of Yemen for Finance & Investment'),
-  Bank('arab', 'البنك العربي – فرع اليمن', 'Arab Bank – Yemen Branch'),
-  Bank('ygb', 'بنك اليمن والخليج', 'Yemen Gulf Bank'),
-  Bank('cby', 'البنك المركزي اليمني', 'Central Bank of Yemen'),
-  Bank('exch', 'شركة صرافة / تحويلات', 'Exchange & remittance company'),
-  Bank('wallet', 'محفظة إلكترونية', 'Mobile wallet'),
-  Bank('cash', 'نقداً (بدون بنك)', 'Cash (no bank)'),
-  Bank('other', 'أخرى', 'Other'),
-];
-
 const kCats = [
   'Salary', 'Freelancing', 'Business Income', 'Investments & Dividends', 'Food & Groceries', 'Restaurants & Cafes', 'Utilities',
   'Internet & Telephone', 'Fuel & Petrol', 'Transport', 'Housing & Rent', 'Entertainment & Outings', 'Subscriptions & Memberships',
@@ -130,7 +101,7 @@ const _catAr = {
   'Other': 'أخرى',
 };
 
-// ───────────────────── Theme palette ─────────────────────
+// ───────────── Theme palette ─────────────
 class Pal {
   final bool d;
   const Pal(this.d);
@@ -156,7 +127,7 @@ int _ci(dynamic v) {
 
 Color tint(Color c, [double o = .14]) => c.withAlpha((o * 255).round());
 
-// ───────────────────── Models ─────────────────────
+// ───────────── Models ─────────────
 enum TType { income, expense, transfer }
 
 enum AccType { checking, savings, cash, wallet, credit, investment }
@@ -183,7 +154,7 @@ class Account {
   AccType type;
   double bal; // in the account's own currency (cur)
   bool active = true, reconciled = false;
-  Account(this.id, this.name, this.owner, this.type, this.bal, this.desc, {this.cur = 'YER', this.bank = ''});
+  Account(this.id, this.name, this.owner, this.type, this.bal, this.desc, {this.cur = 'USD', this.bank = ''});
 }
 
 class Txn {
@@ -269,7 +240,7 @@ class Ev {
   Ev(this.title, this.kind, this.date, this.amount, this.income, [this.ref]);
 }
 
-// ───────────────────── Scope ─────────────────────
+// ───────────── Scope ─────────────
 class AppScope extends InheritedNotifier<AppState> {
   const AppScope({super.key, required AppState state, required super.child}) : super(notifier: state);
   static AppState of(BuildContext c) => c.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;
@@ -281,14 +252,14 @@ extension Ctx on BuildContext {
   String t(String ar, String en) => s.ar ? ar : en;
 }
 
-// ───────────────────── App state / engine ─────────────────────
+// ───────────── App state / engine ─────────────
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
-  bool ar = true, dark = true, hide = false, pinOn = false, bioOn = false, locked = false, aiShare = true;
-  String pin = '', cc = 'YER', base = 'YER', period = 'month', member = 'all';
-  String uname = '', email = '', phone = '', tz = 'Asia/Aden';
-  String apiKey = '', model = 'gemini-2.5-flash';
-  // Units of each currency per 1 USD. Yemen has different regional rates, so the user edits these.
-  Map<String, double> rates = {'USD': 1.0, 'SAR': 3.75, 'YER': 1600.0};
+  bool ar = true, dark = true, hide = false, pinOn = false, bioOn = false, locked = false, aiShare = true, countryChosen = false;
+  String pin = '', cc = 'YER', base = 'YER', period = 'month', member = 'all', country = 'YE';
+  String uname = '', email = '', phone = '', tz = '';
+  String apiKey = '', model = 'gemini-2.5-flash', ratesDate = '';
+  // Units of each currency per 1 USD. Defaults are rough placeholders: update online or edit them in Settings.
+  Map<String, double> rates = {for (final c in kCurList) c.code: c.rate};
   int tab = 0, _n = 100;
   double receivable = 0;
   late List<Account> accounts;
@@ -316,6 +287,51 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   bool get lockOn => pinOn || bioOn;
 
+  // ── country / currency helpers ──
+  Country get countryObj => countryByCode(country);
+  String get localCur => countryObj.cur;
+  String countryName(Country c) => ar ? c.ar : c.en;
+
+  /// Local currency first, then the international ones (USD, EUR, GBP, SAR, AED), then all the others.
+  List<String> get currencyOrder {
+    final out = <String>[localCur];
+    for (final c in kIntl) {
+      if (!out.contains(c)) out.add(c);
+    }
+    for (final c in kCurList) {
+      if (!out.contains(c.code)) out.add(c.code);
+    }
+    return out;
+  }
+
+  bool get isEmptyLedger => accounts.isEmpty && txns.isEmpty && budgets.isEmpty && goals.isEmpty && bills.isEmpty && debts.isEmpty && assets.isEmpty;
+
+  /// Selects the user's country. While the ledger is still empty the ledger/display currency follows the local currency.
+  /// Returns true when the ledger currency was switched.
+  bool setCountry(String code) {
+    country = code;
+    countryChosen = true;
+    var switched = false;
+    if (isEmptyLedger) {
+      cc = localCur;
+      base = localCur;
+      switched = true;
+    }
+    log('الدولة: ${countryName(countryObj)}', 'country: ${countryObj.en}');
+    notifyListeners();
+    return switched;
+  }
+
+  /// Applies freshly downloaded exchange rates (units per USD).
+  void applyRates(Map<String, double> r) {
+    r.forEach((k, v) {
+      if (v > 0) rates[k] = v;
+    });
+    rates['USD'] = 1.0;
+    ratesDate = ds(kToday);
+    notifyListeners();
+  }
+
   // ── persistence ──
   Future<void> _load() async {
     try {
@@ -332,6 +348,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     } catch (_) {}
+    if (!countryChosen && (accounts.isNotEmpty || txns.isNotEmpty)) countryChosen = true; // existing users keep their setup
     if (lockOn) locked = true;
     _loaded = true;
     notifyListeners();
@@ -427,13 +444,17 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   double inLedger(double v, String from) => convert(v, from, cc);
   double tv(Txn x) => inLedger(x.amount, acc(x.account)?.cur ?? cc); // transaction value in ledger currency
 
-  String sym(String code) => code == 'USD' ? '\$' : (ar ? (code == 'YER' ? 'ر.ي' : (code == 'SAR' ? 'ر.س' : code)) : code);
-  String curName(String code) => switch (code) {
-        'YER' => ar ? 'ريال يمني (YER)' : 'Yemeni rial (YER)',
-        'SAR' => ar ? 'ريال سعودي (SAR)' : 'Saudi riyal (SAR)',
-        'USD' => ar ? 'دولار أمريكي (USD)' : 'US dollar (USD)',
-        _ => code,
-      };
+  String sym(String code) {
+    final c = curInfo(code);
+    if (c == null) return code;
+    if (code == 'USD' || code == 'EUR' || code == 'GBP') return c.sym;
+    return ar ? c.sym : code;
+  }
+
+  String curName(String code) {
+    final c = curInfo(code);
+    return c == null ? code : '${ar ? c.ar : c.en} ($code)';
+  }
 
   String dg(String x) {
     if (!ar) return x;
@@ -453,12 +474,12 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return dg(b.toString());
   }
 
-  /// Formats [v] as an amount in currency [code]. YER is shown without decimals.
+  /// Formats [v] as an amount in currency [code] (decimals follow the currency).
   String cur(double v, String code, {bool sign = false}) {
     if (hide) return '••••••';
     final sg = v < 0 ? '-' : (sign ? '+' : '');
-    final txt = n(v, d: code == 'YER' ? 0 : 2);
-    if (code == 'USD') return '$sg\$ $txt';
+    final txt = n(v, d: curInfo(code)?.dec ?? 2);
+    if (code == 'USD' || code == 'EUR' || code == 'GBP') return '$sg${sym(code)} $txt';
     return ar ? '$sg${sym(code)} $txt' : '$sg$code $txt';
   }
 
@@ -496,10 +517,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         _ => k,
       };
   String bankName(String key) {
-    for (final b in kBanks) {
-      if (b.key == key) return ar ? b.ar : b.en;
-    }
-    return '';
+    final b = findBank(key);
+    return b == null ? '' : (ar ? b.ar : b.en);
   }
 
   String memberLabel(Member m) {
@@ -789,8 +808,11 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           'hide': hide,
           'cc': cc,
           'base': base,
+          'country': country,
+          'countryChosen': countryChosen,
           'period': period,
           'rates': rates,
+          'ratesDate': ratesDate,
           'uname': uname,
           'email': email,
           'phone': phone,
@@ -809,6 +831,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     hide = st['hide'] ?? hide;
     cc = st['cc'] ?? cc;
     base = st['base'] ?? base;
+    country = st['country'] ?? country;
+    countryChosen = st['countryChosen'] ?? countryChosen;
     period = st['period'] ?? period;
     uname = st['uname'] ?? uname;
     email = st['email'] ?? email;
@@ -816,6 +840,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     tz = st['tz'] ?? tz;
     model = st['model'] ?? model;
     aiShare = st['aiShare'] ?? aiShare;
+    ratesDate = st['ratesDate'] ?? ratesDate;
     final rt = st['rates'];
     if (rt is Map) {
       rt.forEach((k, v) {
@@ -942,7 +967,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       }
       final csvCur = cell(iCur).toUpperCase();
       amt = amt.abs();
-      if (kCurrencies.contains(csvCur) && csvCur != target.cur) amt = convert(amt, csvCur, target.cur);
+      if (curInfo(csvCur) != null && csvCur != target.cur) amt = convert(amt, csvCur, target.cur);
       final x = Txn(uid(), cell(iTitle).isEmpty ? (ar ? 'مستورد' : 'Imported') : cell(iTitle), ds(date), type, amt, target.id, cell(iCat).isEmpty ? 'Other' : cell(iCat), party: cell(iParty));
       _apply(x, 1);
       txns.add(x);
@@ -957,7 +982,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   String ledgerSummary() {
     double r(double v) => (v * 100).round() / 100;
     final b = StringBuffer();
-    b.writeln('Date: ${ds(kToday)}. Ledger currency: $cc. Exchange rates per 1 USD: ${rates.entries.map((e) => '${e.key}=${e.value}').join(', ')}.');
+    b.writeln('Date: ${ds(kToday)}. User country: ${countryObj.en}. Ledger currency: $cc. Exchange rates per 1 USD: ${rates.entries.where((e) => e.key == cc || e.key == 'USD' || accounts.any((a) => a.cur == e.key)).map((e) => '${e.key}=${e.value}').join(', ')}.');
     b.writeln('Net worth: ${r(liquid + phys - debtL)} $cc; liquid assets (banks, cash, wallets, investments): ${r(liquid)}; physical assets: ${r(phys)}; debts incl. cards: ${r(debtL)}.');
     b.writeln('Overall savings rate: $_rate%.');
     b.writeln('Accounts (balance in the account currency):');

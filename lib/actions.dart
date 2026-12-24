@@ -3,8 +3,31 @@ import 'core.dart';
 import 'widgets.dart';
 
 Map<String, String> catOpts(AppState s) => {for (final c in kCats) c: s.catName(c)};
-Map<String, String> curOpts(AppState s) => {for (final c in kCurrencies) c: s.curName(c)};
-Map<String, String> bankOpts(AppState s) => {'': s.ar ? '— اختر البنك / الجهة —' : '— choose bank / institution —', for (final b in kBanks) b.key: s.ar ? b.ar : b.en};
+
+/// Currencies for pickers: the country's local currency first, then USD / EUR / GBP / SAR / AED, then the rest.
+Map<String, String> curOpts(AppState s) => {for (final c in s.currencyOrder) c: s.curName(c)};
+
+/// Banks and mobile wallets of the selected country (plus generic options).
+Map<String, String> bankOpts(AppState s, {String? keep}) {
+  final c = s.countryObj;
+  String nm(Bank b) => s.ar ? b.ar : b.en;
+  final m = <String, String>{'': s.ar ? '— اختر البنك / المحفظة —' : '— choose bank / wallet —'};
+  for (final b in c.banks) {
+    m[b.key] = '🏦 ${nm(b)}';
+  }
+  for (final b in c.wallets) {
+    m[b.key] = '📱 ${nm(b)}';
+  }
+  for (final b in kGenericBanks) {
+    m[b.key] = nm(b);
+  }
+  if (keep != null && keep.isNotEmpty && !m.containsKey(keep)) {
+    final b = findBank(keep);
+    if (b != null) m[keep] = nm(b);
+  }
+  return m;
+}
+
 Map<String, String> accOpts(AppState s, {bool Function(Account)? only}) {
   final f = only ?? ((Account a) => a.active);
   return {for (final a in s.accounts.where(f)) a.id: '${a.name} (${a.cur})'};
@@ -57,10 +80,10 @@ Future<void> txnForm(BuildContext c, {Txn? edit, String type = 'expense'}) async
 Future<void> accountForm(BuildContext c, {Account? edit}) async {
   final s = c.s, t = c.t;
   final r = await askForm(c, edit == null ? t('حساب جديد', 'New account') : t('تعديل الحساب', 'Edit account'), [
-    F('bank', t('البنك / الجهة', 'Bank / institution'), opts: bankOpts(s), init: edit?.bank ?? ''),
+    F('bank', '${t('البنك / المحفظة', 'Bank / wallet')} — ${s.countryName(s.countryObj)}', opts: bankOpts(s, keep: edit?.bank), init: edit?.bank ?? ''),
     F('name', t('اسم الحساب (اختياري — يُستخدم اسم البنك إن تركته فارغاً)', 'Account name (optional — the bank name is used if empty)'), init: edit?.name ?? ''),
     F('type', t('نوع الحساب', 'Account type'), opts: {for (final e in AccType.values) e.name: s.typeName(e)}, init: edit?.type.name ?? 'checking'),
-    if (edit == null) F('cur', t('عملة الحساب', 'Account currency'), opts: curOpts(s), init: s.cc),
+    if (edit == null) F('cur', t('عملة الحساب', 'Account currency'), opts: curOpts(s), init: s.localCur),
     if (edit == null) F('bal', t('الرصيد الحالي (الافتتاحي)', 'Current balance (opening)'), kind: 'num', init: '0'),
     F('owner', t('المالك', 'Owner'), init: edit?.owner ?? s.uname),
     F('desc', t('ملاحظات', 'Notes'), init: edit?.desc ?? ''),
@@ -151,7 +174,7 @@ Future<void> cashWalletForm(BuildContext c) async {
   final s = c.s, t = c.t;
   final r = await askForm(c, t('إضافة محفظة نقدية جديدة', 'Add new cash wallet'), [
     F('name', t('اسم المحفظة', 'Wallet name'), init: t('محفظة نقدية', 'Cash wallet')),
-    F('cur', t('العملة', 'Currency'), opts: curOpts(s), init: s.cc),
+    F('cur', t('العملة', 'Currency'), opts: curOpts(s), init: s.localCur),
     F('bal', t('المبلغ الحالي', 'Current amount'), kind: 'num', init: '0'),
   ]);
   if (r == null || r['name']!.isEmpty) return;
