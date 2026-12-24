@@ -4,6 +4,7 @@ import 'core.dart';
 import 'widgets.dart';
 import 'actions.dart';
 import 'integrations.dart';
+import 'settings.dart';
 import 'screens1.dart';
 import 'screens2.dart';
 import 'screens3.dart';
@@ -73,7 +74,7 @@ final screens = <Widget Function()>[
   () => const BackupScreen(),
   () => const CashScreen(),
   () => const AiScreen(),
-  () => const SettingsScreen(),
+  () => const SettingsPage(),
 ];
 
 class Shell extends StatelessWidget {
@@ -87,6 +88,7 @@ class Shell extends StatelessWidget {
           bottom: false,
           child: Column(children: [
             const _Header(),
+            const _CountryBar(),
             Expanded(child: AnimatedSwitcher(duration: const Duration(milliseconds: 180), child: KeyedSubtree(key: ValueKey(s.tab), child: screens[s.tab]()))),
           ])),
       bottomNavigationBar: const _BottomBar(),
@@ -103,7 +105,7 @@ class _Header extends StatelessWidget {
     final hasAlerts = s.debts.isNotEmpty || s.shared.any((e) => !e.settled) || s.bills.any((b) => b.active && DateTime.parse(b.due).difference(kToday).inDays <= 30);
     return Container(
         padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 6, 10),
-        decoration: BoxDecoration(color: p.card, border: Border(bottom: BorderSide(color: p.border))),
+        decoration: BoxDecoration(color: p.card),
         child: Row(children: [
           Expanded(
               child: FittedBox(
@@ -202,6 +204,57 @@ class _Header extends StatelessWidget {
               if (items.isEmpty) Tx(t('لا توجد تنبيهات', 'No notifications'), muted: true),
               for (final i in items) ListTile(contentPadding: EdgeInsets.zero, leading: IconBox(i.$1, i.$2, size: 38), title: Tx(i.$3, size: 13, w: semi)),
             ]));
+  }
+}
+
+// ───────────── country bar (under the header) ─────────────
+class _CountryBar extends StatefulWidget {
+  const _CountryBar();
+  @override
+  State<_CountryBar> createState() => _CountryBarState();
+}
+
+class _CountryBarState extends State<_CountryBar> {
+  @override
+  void initState() {
+    super.initState();
+    // First launch with an empty ledger: ask for the country once.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await Future.delayed(const Duration(milliseconds: 700));
+      if (!mounted) return;
+      final s = context.s;
+      if (!s.countryChosen && s.isEmptyLedger && !s.locked) {
+        s.countryChosen = true;
+        s.changed();
+        showCountrySheet(context);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.s, p = context.p, t = context.t;
+    final co = s.countryObj;
+    return Container(
+        padding: const EdgeInsetsDirectional.fromSTEB(14, 2, 14, 8),
+        decoration: BoxDecoration(color: p.card, border: Border(bottom: BorderSide(color: p.border))),
+        child: Row(children: [
+          Flexible(
+              child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () => showCountrySheet(context),
+                  child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(color: p.card2, borderRadius: BorderRadius.circular(20), border: Border.all(color: p.border)),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Text(co.flag, style: const TextStyle(fontSize: 18)),
+                        const SizedBox(width: 8),
+                        Flexible(child: Tx(s.countryName(co), w: semi, size: 13, lines: 1)),
+                        Icon(Icons.keyboard_arrow_down, size: 20, color: p.muted),
+                      ])))),
+          const SizedBox(width: 8),
+          Tag('${t('العملة المحلية', 'Local')}: ${s.sym(s.localCur)} ${s.localCur}', Pal.green),
+        ]));
   }
 }
 
