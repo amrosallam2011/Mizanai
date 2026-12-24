@@ -33,6 +33,30 @@ class Bio {
   }
 }
 
+// ═══════════════════════════ EXCHANGE RATES ═══════════════════════════
+class Rates {
+  /// Currencies that have several competing rates (e.g. Aden vs Sana'a): never overwritten automatically.
+  static const manualOnly = {'YER', 'SYP'};
+
+  /// Downloads today's rates (units per 1 USD) from open.er-api.com (ExchangeRate-API, free, no key).
+  /// Returns how many currencies were updated.
+  static Future<int> refresh(AppState s) async {
+    final res = await http.get(Uri.https('open.er-api.com', '/v6/latest/USD')).timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) throw 'HTTP ${res.statusCode}';
+    final data = jsonDecode(utf8.decode(res.bodyBytes));
+    if (data is! Map || data['result'] != 'success' || data['rates'] is! Map) throw 'Unexpected response';
+    final r = data['rates'] as Map;
+    final out = <String, double>{};
+    for (final c in kCurList) {
+      if (c.code == 'USD' || manualOnly.contains(c.code)) continue;
+      final v = (r[c.code] as num?)?.toDouble();
+      if (v != null && v > 0) out[c.code] = v;
+    }
+    s.applyRates(out);
+    return out.length;
+  }
+}
+
 // ═══════════════════════════ GEMINI ═══════════════════════════
 class NoKey implements Exception {
   const NoKey();
@@ -44,8 +68,9 @@ class Gemini {
 
   static String _system(AppState s) {
     final b = StringBuffer()
-      ..writeln("You are Mizan's financial advisor inside a family finance app that keeps a double-entry ledger (Yemen-focused: YER, SAR and USD accounts).")
-      ..writeln('Reply in the same language as the user (Arabic or English). Be concise (under about 220 words), practical and Shariah-aware (no advice involving riba).')
+      ..writeln("You are Mizan's financial advisor inside an international family finance app that keeps a double-entry ledger.")
+      ..writeln("The user's country is ${s.countryObj.en} (local currency ${s.localCur}); accounts may be held in several currencies.")
+      ..writeln('Reply in the same language as the user (Arabic or English). Be concise (under about 220 words), practical and Shariah-aware (no advice involving riba) unless the user asks otherwise.')
       ..writeln('Zakat figures are estimates: say a scholar should confirm. You are not a licensed financial advisor and never promise returns.')
       ..writeln('Use **bold** only for key numbers. Amounts are in the ledger currency (${s.cc}) unless stated. Base your answers only on the data below; if data is missing, say so.');
     if (s.aiShare) {
