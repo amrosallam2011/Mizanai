@@ -23,10 +23,11 @@ class Tx extends StatelessWidget {
 Widget boldText(BuildContext c, String s, {double size = 14}) {
   final parts = s.split('**');
   return RichText(
+      textScaler: MediaQuery.textScalerOf(c),
       text: TextSpan(children: [
-    for (var i = 0; i < parts.length; i++)
-      TextSpan(text: parts[i], style: TextStyle(fontWeight: i.isOdd ? bold : reg, color: i.isOdd ? Pal.green : c.p.text, fontSize: size, height: 1.7))
-  ]));
+        for (var i = 0; i < parts.length; i++)
+          TextSpan(text: parts[i], style: TextStyle(fontWeight: i.isOdd ? bold : reg, color: i.isOdd ? Pal.green : c.p.text, fontSize: size, height: 1.7))
+      ]));
 }
 
 class Card2 extends StatelessWidget {
@@ -305,7 +306,7 @@ Widget statCard(BuildContext c, {required IconData icon, required Color color, r
   IconBox(icon, color),
 ]));
 
-// ───────────────────── Dialog helpers ─────────────────────
+// ───────────── Dialog helpers ─────────────
 void toast(BuildContext c, String m) => ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(m), behavior: SnackBarBehavior.floating));
 
 Future<bool> confirmBox(BuildContext c, String msg) async {
@@ -321,10 +322,12 @@ Future<bool> confirmBox(BuildContext c, String msg) async {
 }
 
 /// kind: 'text' | 'num' | 'multi' | 'date' (date picker, stored as yyyy-MM-dd). Fields with [opts] render as dropdowns.
+/// [onAdd]: shows a "+" button in front of a dropdown; it returns a new (key, label) option that gets added and selected.
 class F {
   final String k, label, kind, init;
   final Map<String, String>? opts;
-  const F(this.k, this.label, {this.kind = 'text', this.init = '', this.opts});
+  final Future<(String, String)?> Function(BuildContext)? onAdd;
+  const F(this.k, this.label, {this.kind = 'text', this.init = '', this.opts, this.onAdd});
 }
 
 Future<Map<String, String>?> askForm(BuildContext context, String title, List<F> fields, {String? ok}) {
@@ -348,7 +351,24 @@ Future<Map<String, String>?> askForm(BuildContext context, String title, List<F>
                   Tx(f.label, size: 12, muted: true),
                   const SizedBox(height: 6),
                   if (f.opts != null)
-                    Pick(value: pick[f.k]!, opts: f.opts!, onChanged: (v) => set(() => pick[f.k] = v))
+                    Row(children: [
+                      Expanded(child: Pick(value: pick[f.k]!, opts: f.opts!, onChanged: (v) => set(() => pick[f.k] = v))),
+                      if (f.onAdd != null) ...[
+                        const SizedBox(width: 8),
+                        InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () async {
+                              final r = await f.onAdd!(ctx);
+                              if (r != null) {
+                                set(() {
+                                  f.opts![r.$1] = r.$2;
+                                  pick[f.k] = r.$1;
+                                });
+                              }
+                            },
+                            child: Container(width: 48, height: 48, decoration: BoxDecoration(color: Pal.green, borderRadius: BorderRadius.circular(14)), child: const Icon(Icons.add, color: Colors.white))),
+                      ],
+                    ])
                   else if (f.kind == 'date')
                     TextField(
                         controller: ctrls[f.k],
@@ -372,7 +392,7 @@ Future<Map<String, String>?> askForm(BuildContext context, String title, List<F>
               ])))));
 }
 
-// ───────────────────── Transaction tile ─────────────────────
+// ───────────── Transaction tile ─────────────
 Widget txnTile(BuildContext c, Txn x) {
   final s = c.s;
   final from = s.acc(x.account);
@@ -392,14 +412,21 @@ Widget txnTile(BuildContext c, Txn x) {
           Tx(x.title, w: bold, lines: 2),
           const SizedBox(height: 3),
           Tx(meta, size: 11.5, muted: true),
-          if (x.family) ...[const SizedBox(height: 6), Tag(c.t('[أسري]', '[Family]'), Pal.blue)],
+          if (x.family || x.auto || x.recur.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(spacing: 6, runSpacing: 4, children: [
+              if (x.family) Tag(c.t('[أسري]', '[Family]'), Pal.blue),
+              if (x.auto) Tag('🔁 ${c.t('تلقائي', 'Auto')}', Pal.teal),
+              if (x.recur.isNotEmpty) Tag('🔁 ${s.recurName(x.recur)} · ${c.t('التالي', 'next')} ${s.dg(x.next)}', Pal.violet),
+            ]),
+          ],
         ])),
         const SizedBox(width: 8),
         Text(amt, textDirection: TextDirection.ltr, style: TextStyle(color: color, fontWeight: bold, fontSize: 14)),
       ]));
 }
 
-// ───────────────────── 14-day cash-flow chart ─────────────────────
+// ───────────── 14-day cash-flow chart ─────────────
 class FlowChart extends CustomPainter {
   final List<(DateTime, double, double)> d;
   final bool rtl;

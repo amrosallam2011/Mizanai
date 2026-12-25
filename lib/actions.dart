@@ -7,6 +7,31 @@ Map<String, String> catOpts(AppState s) => {for (final c in kCats) c: s.catName(
 /// Currencies for pickers: the country's local currency first, then USD / EUR / GBP / SAR / AED, then the rest.
 Map<String, String> curOpts(AppState s) => {for (final c in s.currencyOrder) c: s.curName(c)};
 
+/// Repeat periods for income / expenses: none, daily, weekly, monthly, yearly + the user's own periods.
+Map<String, String> recurOpts(AppState s) => {'': s.recurName(''), for (final k in s.periodKeys) k: s.recurName(k)};
+
+/// The "+" next to the period menu: lets the user define any period (every N days / weeks / months / years).
+Future<(String, String)?> _addPeriod(BuildContext ctx, AppState s) async {
+  final t = ctx.t;
+  final r = await askForm(
+      ctx,
+      t('إضافة فترة تكرار جديدة', 'Add a repeat period'),
+      [
+        F('n', t('كل كم؟ (رقم)', 'Every how many? (number)'), kind: 'num', init: '2'),
+        F('u', t('الوحدة', 'Unit'), opts: {'day': t('يوم', 'Day(s)'), 'week': t('أسبوع', 'Week(s)'), 'month': t('شهر', 'Month(s)'), 'year': t('سنة', 'Year(s)')}, init: 'week'),
+      ],
+      ok: t('إضافة', 'Add'));
+  if (r == null) return null;
+  final n = parseNum(r['n']).round();
+  if (n < 1 || n > 999) return null;
+  final key = '${r['u']}:$n';
+  if (!AppState.basePeriods.contains(key) && !s.customPeriods.contains(key)) {
+    s.customPeriods.add(key);
+    s.changed();
+  }
+  return (key, s.recurName(key));
+}
+
 /// Banks and mobile wallets of the selected country (plus generic options).
 Map<String, String> bankOpts(AppState s, {String? keep}) {
   final c = s.countryObj;
@@ -54,6 +79,8 @@ Future<void> txnForm(BuildContext c, {Txn? edit, String type = 'expense'}) async
     F('category', t('التصنيف', 'Category'), opts: catOpts(s), init: edit?.category ?? 'Other'),
     F('party', t('الجهة / المتجر (اختياري)', 'Payee / merchant (optional)'), init: edit?.party ?? ''),
     F('date', t('التاريخ', 'Date'), kind: 'date', init: edit?.date ?? ds(kToday)),
+    F('recur', t('التكرار التلقائي — اختر فترة أو اضغط + لإضافة فترة خاصة', 'Automatic repeat — pick a period or tap + to add your own'),
+        opts: recurOpts(s), init: edit?.recur ?? '', onAdd: (ctx) => _addPeriod(ctx, s)),
   ]);
   if (r == null) return;
   final amt = parseNum(r['amount']);
@@ -67,14 +94,29 @@ Future<void> txnForm(BuildContext c, {Txn? edit, String type = 'expense'}) async
     return;
   }
   final ta = parseNum(r['toAmount']);
+  final rec = r['recur']!;
   final x = Txn(edit?.id ?? s.uid(), r['title']!, r['date']!, tt, amt, r['account']!, r['category']!,
       to: tt == TType.transfer ? r['to'] : null,
       toAmount: tt == TType.transfer && ta > 0 ? ta : null,
       party: r['party']!,
       member: edit?.member ?? 'me',
       family: edit?.family ?? false);
+  x.auto = edit?.auto ?? false;
+  x.recur = rec;
+  if (rec.isEmpty) {
+    x.next = '';
+  } else if (edit != null && edit.recur == rec && edit.next.isNotEmpty && edit.date == r['date']) {
+    x.next = edit.next;
+  } else {
+    x.next = ds(s.advance(DateTime.parse(r['date']!), rec));
+  }
   if (edit != null) s.deleteTxn(edit);
   s.addTxn(x);
+  if (rec.isNotEmpty) {
+    // A repeating entry dated in the past also posts the occurrences that already happened.
+    final n = s.processRecurring();
+    if (n > 0 && c.mounted) toast(c, t('تم تسجيل ${s.dg('$n')} معاملة متكررة إضافية', '${s.dg('$n')} more repeating entries were posted'));
+  }
 }
 
 Future<void> accountForm(BuildContext c, {Account? edit}) async {
