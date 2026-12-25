@@ -70,6 +70,10 @@ class _SettingsPageState extends State<SettingsPage> {
   late final phone = TextEditingController(text: context.s.phone);
   late final keyC = TextEditingController(text: context.s.apiKey);
   late final modelC = TextEditingController(text: context.s.model);
+  late final oaiKeyC = TextEditingController(text: context.s.oaiKey);
+  late final oaiBaseC = TextEditingController(text: context.s.oaiBase);
+  late final oaiModelC = TextEditingController(text: context.s.oaiModel);
+  late double fs = context.s.fontScale;
   final rc = <String, TextEditingController>{};
   bool showKey = false, testing = false, showAllCur = false, updating = false;
 
@@ -121,18 +125,25 @@ class _SettingsPageState extends State<SettingsPage> {
     toast(context, bad ? t('تم حفظ الأسعار الصحيحة فقط', 'Saved the valid rates only') : t('تم حفظ أسعار الصرف', 'Exchange rates saved'));
   }
 
-  Future<void> _test(AppState s) async {
-    final t = context.t;
+  void _saveAi(AppState s) {
     s.apiKey = keyC.text.trim();
     s.model = modelC.text.trim().isEmpty ? 'gemini-2.5-flash' : modelC.text.trim();
+    s.oaiKey = oaiKeyC.text.trim();
+    s.oaiBase = oaiBaseC.text.trim().isEmpty ? 'https://api.openai.com/v1' : oaiBaseC.text.trim();
+    s.oaiModel = oaiModelC.text.trim().isEmpty ? 'gpt-4o-mini' : oaiModelC.text.trim();
     s.changed();
+  }
+
+  Future<void> _test(AppState s) async {
+    final t = context.t;
+    _saveAi(s);
     setState(() => testing = true);
     String msg;
     try {
-      final r = await Gemini.ask(s, [ChatMsg(true, 'Reply with the single word: OK')]);
+      final r = await Ai.ask(s, [ChatMsg(true, 'Reply with the single word: OK')]);
       msg = '✓ ${t('الاتصال ناجح', 'Connection OK')}: ${r.length > 40 ? r.substring(0, 40) : r}';
     } on NoKey {
-      msg = t('أدخل مفتاح Gemini أولاً', 'Enter a Gemini key first');
+      msg = t('أدخل المفتاح أولاً', 'Enter the key first');
     } catch (e) {
       msg = '✗ $e';
     }
@@ -159,8 +170,9 @@ class _SettingsPageState extends State<SettingsPage> {
     Widget head(IconData i, String title) => Row(children: [Icon(i, color: Pal.green), const SizedBox(width: 10), Expanded(child: Tx(title, size: 17, w: bold))]);
     final rel = _relevant(s);
     final co = s.countryObj;
+    final prov = s.aiProvider;
     return ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 24), children: [
-      PageHead(t('الإعدادات', 'Settings'), sub: t('الملف الشخصي، الدولة والعملات وأسعار الصرف، الأمان، الذكاء الاصطناعي والبيانات', 'Profile, country & currencies, exchange rates, security, AI and data')),
+      PageHead(t('الإعدادات', 'Settings'), sub: t('الملف الشخصي، حجم الخط، الدولة والعملات، أسعار الصرف، الأمان، الذكاء الاصطناعي والبيانات', 'Profile, font size, country & currencies, exchange rates, security, AI and data')),
       Card2(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         head(Icons.person_outline, t('الملف الشخصي واللغة', 'Profile & language')),
@@ -183,6 +195,45 @@ class _SettingsPageState extends State<SettingsPage> {
               s.changed();
               toast(context, t('تم حفظ الملف الشخصي', 'Profile saved'));
             })),
+      ])),
+      Card2(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        head(Icons.text_fields, t('حجم الخط في التطبيق', 'Font size')),
+        const Divider(height: 26),
+        Row(children: [
+          const Tx('A', size: 13, muted: true),
+          Expanded(
+              child: Slider(
+                  value: fs,
+                  min: 0.8,
+                  max: 1.6,
+                  divisions: 8,
+                  label: s.pc(fs * 100),
+                  onChanged: (v) => setState(() => fs = v),
+                  onChangeEnd: (v) {
+                    s.fontScale = v;
+                    s.changed();
+                  })),
+          const Tx('A', size: 26, w: bold),
+        ]),
+        Row(children: [
+          Expanded(child: Tx('${t('الحجم الحالي:', 'Current size:')} ${s.pc(fs * 100)}', size: 12.5, muted: true)),
+          TextButton(
+              onPressed: () {
+                setState(() => fs = 1.0);
+                s.fontScale = 1.0;
+                s.changed();
+              },
+              child: Text(t('إعادة الضبط', 'Reset'), style: const TextStyle(color: Pal.green, fontWeight: bold))),
+        ]),
+        const SizedBox(height: 6),
+        Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(color: p.card2, borderRadius: BorderRadius.circular(14)),
+            child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(fs)),
+                child: Tx(t('معاينة: هذا هو حجم النص في كل أنحاء التطبيق. ١٢٣٤٥ ٠', 'Preview: this is the text size across the whole app. 12345 0'), size: 14)))),
       ])),
       Card2(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -289,33 +340,73 @@ class _SettingsPageState extends State<SettingsPage> {
       ])),
       Card2(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        head(Icons.auto_awesome, t('المستشار الذكي (Gemini)', 'AI advisor (Gemini)')),
+        head(Icons.auto_awesome, t('المستشار الذكي', 'AI advisor')),
         const Divider(height: 26),
-        lbl(t('مفتاح Gemini API', 'Gemini API key')),
-        TextField(
-            controller: keyC,
-            obscureText: !showKey,
-            textDirection: TextDirection.ltr,
-            decoration: InputDecoration(hintText: 'AIza...', suffixIcon: IconButton(icon: Icon(showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined), onPressed: () => setState(() => showKey = !showKey)))),
-        const SizedBox(height: 6),
-        Tx(t('احصل على مفتاح مجاني من aistudio.google.com/apikey. يُحفظ على جهازك فقط ولا يدخل في النسخ الاحتياطية.', 'Get a free key at aistudio.google.com/apikey. It is stored only on this device and is not included in backups.'), size: 12, muted: true),
-        lbl(t('اسم النموذج', 'Model name')),
-        TextField(controller: modelC, textDirection: TextDirection.ltr),
-        SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            value: s.aiShare,
-            title: Tx(t('مشاركة ملخص دفتري مع المستشار', 'Share a ledger summary with the advisor'), w: bold, size: 13),
-            subtitle: Tx(t('يُرسل أرصدة ومعاملات حديثة فقط — بدون اسمك أو بريدك أو هاتفك أو رمزك.', 'Sends balances and recent transactions only — never your name, email, phone or PIN.'), size: 12, muted: true),
+        lbl(t('مزوّد الذكاء الاصطناعي', 'AI provider')),
+        Pick(
+            value: prov,
+            opts: {
+              'free': t('مجاني — بدون مفتاح (Pollinations.AI)', 'Free — no key (Pollinations.AI)'),
+              'gemini': t('Google Gemini (مفتاحك)', 'Google Gemini (your key)'),
+              'openai': t('OpenAI أو متوافق (مفتاحك)', 'OpenAI or compatible (your key)'),
+            },
             onChanged: (v) {
-              s.aiShare = v;
+              s.aiProvider = v;
               s.changed();
             }),
         const SizedBox(height: 8),
+        if (prov == 'free') ...[
+          Tx(t('لا يحتاج مفتاحاً ولا حساباً. هذه خدمة طرف ثالث مجانية قد تكون بطيئة أو تحدّ عدد الطلبات أو تتوقف أحياناً — وعندها يعمل المستشار المحلي كبديل.', 'No key or account needed. This is a free third-party service that can be slow, rate-limited or occasionally down — the built-in local advisor is used as a fallback.'), size: 12, muted: true),
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: s.aiShareFree,
+              title: Tx(t('مشاركة ملخص دفتري مع هذه الخدمة (طرف ثالث)', 'Share a ledger summary with this service (third party)'), w: bold, size: 13),
+              subtitle: Tx(t('مطفأة افتراضياً: الإجابات تكون عامة. عند التفعيل تُرسل أرصدة ومعاملات حديثة (بدون اسمك أو بريدك أو هاتفك).', 'Off by default: answers are general. When on, balances and recent transactions are sent (never your name, email or phone).'), size: 12, muted: true),
+              onChanged: (v) {
+                s.aiShareFree = v;
+                s.changed();
+              }),
+        ],
+        if (prov == 'gemini') ...[
+          lbl(t('مفتاح Gemini API', 'Gemini API key')),
+          TextField(
+              controller: keyC,
+              obscureText: !showKey,
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(hintText: 'AIza...', suffixIcon: IconButton(icon: Icon(showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined), onPressed: () => setState(() => showKey = !showKey)))),
+          const SizedBox(height: 6),
+          Tx(t('مفتاح مجاني من aistudio.google.com/apikey. يُحفظ على جهازك فقط ولا يدخل في النسخ الاحتياطية.', 'A free key from aistudio.google.com/apikey. Stored only on this device and not included in backups.'), size: 12, muted: true),
+          lbl(t('اسم النموذج', 'Model name')),
+          TextField(controller: modelC, textDirection: TextDirection.ltr),
+        ],
+        if (prov == 'openai') ...[
+          lbl(t('عنوان الخدمة (Base URL)', 'Service address (Base URL)')),
+          TextField(controller: oaiBaseC, textDirection: TextDirection.ltr),
+          const SizedBox(height: 6),
+          Tx(t('OpenAI: https://api.openai.com/v1 — أو أي خدمة متوافقة مثل Groq أو OpenRouter أو خادم محلي.', 'OpenAI: https://api.openai.com/v1 — or any compatible service such as Groq, OpenRouter or a local server.'), size: 12, muted: true),
+          lbl(t('مفتاح API', 'API key')),
+          TextField(
+              controller: oaiKeyC,
+              obscureText: !showKey,
+              textDirection: TextDirection.ltr,
+              decoration: InputDecoration(hintText: 'sk-...', suffixIcon: IconButton(icon: Icon(showKey ? Icons.visibility_off_outlined : Icons.visibility_outlined), onPressed: () => setState(() => showKey = !showKey)))),
+          lbl(t('اسم النموذج', 'Model name')),
+          TextField(controller: oaiModelC, textDirection: TextDirection.ltr),
+        ],
+        if (prov != 'free')
+          SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              value: s.aiShare,
+              title: Tx(t('مشاركة ملخص دفتري مع المستشار', 'Share a ledger summary with the advisor'), w: bold, size: 13),
+              subtitle: Tx(t('يُرسل أرصدة ومعاملات حديثة فقط — بدون اسمك أو بريدك أو هاتفك أو رمزك.', 'Sends balances and recent transactions only — never your name, email, phone or PIN.'), size: 12, muted: true),
+              onChanged: (v) {
+                s.aiShare = v;
+                s.changed();
+              }),
+        const SizedBox(height: 8),
         Wrap(spacing: 10, runSpacing: 10, children: [
           Btn(t('حفظ', 'Save'), onTap: () {
-            s.apiKey = keyC.text.trim();
-            s.model = modelC.text.trim().isEmpty ? 'gemini-2.5-flash' : modelC.text.trim();
-            s.changed();
+            _saveAi(s);
             toast(context, t('تم حفظ إعدادات الذكاء الاصطناعي', 'AI settings saved'));
           }),
           Btn(testing ? t('جارٍ الاختبار...', 'Testing...') : t('اختبار الاتصال', 'Test connection'), soft: true, onTap: testing ? null : () => _test(s)),

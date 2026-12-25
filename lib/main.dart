@@ -5,6 +5,7 @@ import 'widgets.dart';
 import 'actions.dart';
 import 'integrations.dart';
 import 'settings.dart';
+import 'ai.dart';
 import 'screens1.dart';
 import 'screens2.dart';
 import 'screens3.dart';
@@ -52,6 +53,11 @@ class _MizanAppState extends State<MizanApp> {
           locale: Locale(s.ar ? 'ar' : 'en'),
           supportedLocales: const [Locale('ar'), Locale('en')],
           localizationsDelegates: const [GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate, GlobalCupertinoLocalizations.delegate],
+          // App-wide font size (Settings -> Font size) on top of the phone's own text size.
+          builder: (ctx, child) {
+            final mq = MediaQuery.of(ctx);
+            return MediaQuery(data: mq.copyWith(textScaler: TextScaler.linear(mq.textScaler.scale(1.0) * s.fontScale)), child: child!);
+          },
           home: const Shell(),
         );
       }));
@@ -73,7 +79,7 @@ final screens = <Widget Function()>[
   () => const CalendarScreen(),
   () => const BackupScreen(),
   () => const CashScreen(),
-  () => const AiScreen(),
+  () => const AiPage(),
   () => const SettingsPage(),
 ];
 
