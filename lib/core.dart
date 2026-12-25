@@ -164,6 +164,12 @@ class Txn {
   double amount; // in the currency of `account`
   double? toAmount; // transfers: amount received in the currency of `to`
   bool family;
+  /// Repeat rule like 'month:1' (every month) or 'week:2' (every 2 weeks); empty = one-off.
+  String recur = '';
+  /// Date of the next automatic entry for a repeating transaction.
+  String next = '';
+  /// True for entries generated automatically by a repeat rule.
+  bool auto = false;
   Txn(this.id, this.title, this.date, this.type, this.amount, this.account, this.category,
       {this.to, this.toAmount, this.party = '', this.member = 'me', this.family = false});
 }
@@ -254,10 +260,14 @@ extension Ctx on BuildContext {
 
 // ───────────── App state / engine ─────────────
 class AppState extends ChangeNotifier with WidgetsBindingObserver {
-  bool ar = true, dark = true, hide = false, pinOn = false, bioOn = false, locked = false, aiShare = true, countryChosen = false;
+  bool ar = true, dark = true, hide = false, pinOn = false, bioOn = false, locked = false, aiShare = true, aiShareFree = false, countryChosen = false;
   String pin = '', cc = 'YER', base = 'YER', period = 'month', member = 'all', country = 'YE';
   String uname = '', email = '', phone = '', tz = '';
   String apiKey = '', model = 'gemini-2.5-flash', ratesDate = '';
+  // AI advisor: 'free' (no key), 'gemini' (own key) or 'openai' (OpenAI or any OpenAI-compatible service, own key).
+  String aiProvider = 'free', oaiKey = '', oaiBase = 'https://api.openai.com/v1', oaiModel = 'gpt-4o-mini';
+  double fontScale = 1.0; // app-wide text size multiplier (Settings)
+  List<String> customPeriods = []; // user-added repeat periods, e.g. 'week:2'
   // Units of each currency per 1 USD. Defaults are rough placeholders: update online or edit them in Settings.
   Map<String, double> rates = {for (final c in kCurList) c.code: c.rate};
   int tab = 0, _n = 100;
@@ -332,6 +342,72 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
+  // ── repeating transactions ──
+  static const basePeriods = ['day:1', 'week:1', 'month:1', 'year:1'];
+  List<String> get periodKeys => [...basePeriods, ...customPeriods.where((k) => !basePeriods.contains(k))];
+
+  /// Human name of a repeat key: '' -> no repeat, 'month:1' -> Monthly, 'week:2' -> every 2 weeks.
+  String recurName(String key) {
+    if (key.isEmpty) return ar ? 'بدون تكرار' : 'No repeat';
+    final p = key.split(':');
+    final u = p[0];
+    final n = int.tryParse(p.length > 1 ? p[1] : '1') ?? 1;
+    if (n == 1) {
+      return switch (u) {
+        'day' => ar ? 'يومياً' : 'Daily',
+        'week' => ar ? 'أسبوعياً' : 'Weekly',
+        'month' => ar ? 'شهرياً' : 'Monthly',
+        _ => ar ? 'سنوياً' : 'Yearly',
+      };
+    }
+    if (!ar) return 'Every $n ${u}s';
+    const dual = {'day': 'يومين', 'week': 'أسبوعين', 'month': 'شهرين', 'year': 'سنتين'};
+    const plural = {'day': 'أيام', 'week': 'أسابيع', 'month': 'أشهر', 'year': 'سنوات'};
+    const single = {'day': 'يوماً', 'week': 'أسبوعاً', 'month': 'شهراً', 'year': 'سنة'};
+    if (n == 2) return 'كل ${dual[u] ?? u}';
+    return 'كل ${dg('$n')} ${(n <= 10 ? plural[u] : single[u]) ?? u}';
+  }
+
+  DateTime advance(DateTime d, String key) {
+    final p = key.split(':');
+    final n = int.tryParse(p.length > 1 ? p[1] : '1') ?? 1;
+    if (p[0] == 'day') return DateTime(d.year, d.month, d.day + n);
+    if (p[0] == 'week') return DateTime(d.year, d.month, d.day + 7 * n);
+    if (p[0] == 'month') {
+      final m = d.month + n;
+      final last = DateTime(d.year, m + 1, 0).day;
+      return DateTime(d.year, m, d.day > last ? last : d.day);
+    }
+    final last = DateTime(d.year + n, d.month + 1, 0).day;
+    return DateTime(d.year + n, d.month, d.day > last ? last : d.day);
+  }
+
+  /// Posts every automatic entry that has become due (up to today) for repeating transactions.
+  int processRecurring() {
+    var made = 0;
+    final templates = txns.where((x) => x.recur.isNotEmpty && x.next.isNotEmpty).toList();
+    for (final x in templates) {
+      final parsed = DateTime.tryParse(x.next);
+      if (parsed == null) continue;
+      var due = parsed;
+      var guard = 0;
+      while (!due.isAfter(kToday) && guard++ < 400) {
+        final c = Txn(uid(), x.title, ds(due), x.type, x.amount, x.account, x.category, to: x.to, toAmount: x.toAmount, party: x.party, member: x.member, family: x.family);
+        c.auto = true;
+        _apply(c, 1);
+        txns.add(c);
+        made++;
+        due = advance(due, x.recur);
+        x.next = ds(due);
+      }
+    }
+    if (made > 0) {
+      log('تم تسجيل $made معاملة متكررة تلقائياً', '$made repeating transaction(s) posted automatically');
+      notifyListeners();
+    }
+    return made;
+  }
+
   // ── persistence ──
   Future<void> _load() async {
     try {
@@ -351,6 +427,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (!countryChosen && (accounts.isNotEmpty || txns.isNotEmpty)) countryChosen = true; // existing users keep their setup
     if (lockOn) locked = true;
     _loaded = true;
+    processRecurring();
     notifyListeners();
   }
 
@@ -393,6 +470,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         notifyListeners();
       }
       _pausedAt = null;
+      if (_loaded) processRecurring();
     } else {
       _pausedAt ??= DateTime.now();
       flush();
@@ -772,7 +850,10 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
               'category': x.category,
               'party': x.party,
               'member': x.member,
-              'family': x.family
+              'family': x.family,
+              'recur': x.recur,
+              'next': x.next,
+              'auto': x.auto
             }
         ],
         'budgets': [for (final b in budgets) {'id': b.id, 'name': b.name, 'category': b.category, 'cap': b.cap, 'rollover': b.rollover}],
@@ -813,13 +894,19 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
           'period': period,
           'rates': rates,
           'ratesDate': ratesDate,
+          'fontScale': fontScale,
+          'customPeriods': customPeriods,
           'uname': uname,
           'email': email,
           'phone': phone,
           'tz': tz,
           'model': model,
           'aiShare': aiShare,
-          if (secrets) ...{'pinOn': pinOn, 'bioOn': bioOn, 'pin': pin, 'apiKey': apiKey},
+          'aiShareFree': aiShareFree,
+          'aiProvider': aiProvider,
+          'oaiBase': oaiBase,
+          'oaiModel': oaiModel,
+          if (secrets) ...{'pinOn': pinOn, 'bioOn': bioOn, 'pin': pin, 'apiKey': apiKey, 'oaiKey': oaiKey},
         },
       };
 
@@ -840,7 +927,15 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     tz = st['tz'] ?? tz;
     model = st['model'] ?? model;
     aiShare = st['aiShare'] ?? aiShare;
+    aiShareFree = st['aiShareFree'] ?? aiShareFree;
+    aiProvider = st['aiProvider'] ?? aiProvider;
+    oaiBase = st['oaiBase'] ?? oaiBase;
+    oaiModel = st['oaiModel'] ?? oaiModel;
     ratesDate = st['ratesDate'] ?? ratesDate;
+    final fs = _d(st['fontScale']);
+    if (fs >= 0.7 && fs <= 2.0) fontScale = fs;
+    final cp = st['customPeriods'];
+    if (cp is List) customPeriods = [for (final k in cp) k.toString()];
     final rt = st['rates'];
     if (rt is Map) {
       rt.forEach((k, v) {
@@ -855,6 +950,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       bioOn = st['bioOn'] ?? false;
     }
     if (st.containsKey('apiKey')) apiKey = st['apiKey'] ?? '';
+    if (st.containsKey('oaiKey')) oaiKey = st['oaiKey'] ?? '';
 
     accounts = l('accounts').map<Account>((e) {
       final a = Account(e['id'], e['name'], e['owner'] ?? '', AccType.values.byName(e['type']), _d(e['bal']), e['desc'] ?? '', cur: e['cur'] ?? cc, bank: e['bank'] ?? '');
@@ -862,10 +958,14 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       a.reconciled = e['rec'] ?? false;
       return a;
     }).toList();
-    txns = l('txns')
-        .map<Txn>((e) => Txn(e['id'], e['title'], e['date'], TType.values.byName(e['type']), _d(e['amount']), e['account'], e['category'],
-            to: e['to'], toAmount: (e['toAmount'] as num?)?.toDouble(), party: e['party'] ?? '', member: e['member'] ?? 'me', family: e['family'] ?? false))
-        .toList();
+    txns = l('txns').map<Txn>((e) {
+      final x = Txn(e['id'], e['title'], e['date'], TType.values.byName(e['type']), _d(e['amount']), e['account'], e['category'],
+          to: e['to'], toAmount: (e['toAmount'] as num?)?.toDouble(), party: e['party'] ?? '', member: e['member'] ?? 'me', family: e['family'] ?? false);
+      x.recur = (e['recur'] ?? '').toString();
+      x.next = (e['next'] ?? '').toString();
+      x.auto = e['auto'] ?? false;
+      return x;
+    }).toList();
     budgets = l('budgets').map<Budget>((e) => Budget(e['id'], e['name'], e['category'], _d(e['cap']), rollover: e['rollover'] ?? false)).toList();
     goals = l('goals').map<Goal>((e) => Goal(e['id'], e['name'], e['desc'] ?? '', _d(e['target']), _d(e['saved']), e['due'])).toList();
     bills = l('bills').map<Bill>((e) {
@@ -891,7 +991,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     if (members.isEmpty) blankMembers();
   }
 
-  /// Full JSON backup (never contains the PIN, biometric flag or API key).
+  /// Full JSON backup (never contains the PIN, biometric flag or API keys).
   String exportJson() => JsonEncoder.withIndent('  ').convert(toMap());
 
   /// Restores everything from a Mizan backup. Returns an error string or null.
@@ -1040,7 +1140,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     return b.toString();
   }
 
-  // ── offline fallback advisor (used when no Gemini key is set or the call fails) ──
+  // ── offline fallback advisor (used when the online AI is unavailable) ──
   String get greeting {
     if (accounts.isEmpty || txns.isEmpty) {
       return ar
