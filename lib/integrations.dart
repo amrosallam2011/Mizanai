@@ -139,6 +139,95 @@ class Gemini {
   }
 }
 
+// ═══════════════════════════ AI ADVISOR (provider switch) ═══════════════════════════
+/// Providers: 'free'   = Pollinations.AI public text endpoint, OpenAI-compatible, no key (third-party, rate-limited),
+///            'gemini' = Google Gemini with the user's own key,
+///            'openai' = OpenAI or any OpenAI-compatible service (Groq, OpenRouter, a local server...) with the user's own key.
+class Ai {
+  static bool _isOpenAi(AppState s) => s.oaiBase.contains('api.openai.com');
+
+  /// Whether the selected provider can be used right now.
+  static bool ready(AppState s) {
+    switch (s.aiProvider) {
+      case 'gemini':
+        return Gemini.hasKey(s);
+      case 'openai':
+        return s.oaiKey.isNotEmpty || !_isOpenAi(s);
+      default:
+        return true;
+    }
+  }
+
+  static String providerName(AppState s) {
+    switch (s.aiProvider) {
+      case 'gemini':
+        return 'Gemini';
+      case 'openai':
+        return _isOpenAi(s) ? 'OpenAI' : 'OpenAI-compatible';
+      default:
+        return s.ar ? 'مجاني بدون مفتاح' : 'Free, no key';
+    }
+  }
+
+  /// Whether the ledger summary is sent to the selected provider.
+  static bool shares(AppState s) => s.aiProvider == 'free' ? s.aiShareFree : s.aiShare;
+
+  static String _system(AppState s) {
+    final b = StringBuffer()
+      ..writeln("You are Mizan's financial advisor inside an international family finance app that keeps a double-entry ledger.")
+      ..writeln("The user's country is ${s.countryObj.en} (local currency ${s.localCur}); accounts may be held in several currencies.")
+      ..writeln('Reply in the same language as the user (Arabic or English). Be concise (under about 220 words), practical and Shariah-aware (no advice involving riba) unless the user asks otherwise.')
+      ..writeln('Zakat figures are estimates: say a scholar should confirm. You are not a licensed financial advisor and never promise returns.')
+      ..writeln('Use **bold** only for key numbers. Amounts are in the ledger currency (${s.cc}) unless stated. Base your answers only on the data below; if data is missing, say so.');
+    if (shares(s)) {
+      b
+        ..writeln('--- LEDGER SUMMARY ---')
+        ..write(s.ledgerSummary());
+    } else {
+      b.writeln('The user chose not to share ledger data; give general guidance only.');
+    }
+    return b.toString();
+  }
+
+  static String _clean(String t) => t
+      .replaceAll(RegExp(r'^#+\s*', multiLine: true), '')
+      .replaceAll(RegExp(r'^\s*[\*\-]\s+', multiLine: true), '• ')
+      .trim();
+
+  /// `history` must end with the latest user message.
+  static Future<String> ask(AppState s, List<ChatMsg> history) async {
+    if (s.aiProvider == 'gemini') return Gemini.ask(s, history);
+    final free = s.aiProvider == 'free';
+    final recent = history.length > 14 ? history.sublist(history.length - 14) : history;
+    final msgs = <Map<String, String>>[
+      {'role': 'system', 'content': _system(s)},
+      for (final m in recent) {'role': m.user ? 'user' : 'assistant', 'content': m.text},
+    ];
+    final base = s.oaiBase.trim().replaceAll(RegExp(r'/+$'), '');
+    final uri = free ? Uri.parse('https://text.pollinations.ai/openai') : Uri.parse('$base/chat/completions');
+    final headers = <String, String>{'Content-Type': 'application/json'};
+    if (!free && s.oaiKey.isNotEmpty) headers['Authorization'] = 'Bearer ${s.oaiKey}';
+    final body = jsonEncode(free
+        ? {'model': 'openai', 'messages': msgs, 'temperature': 0.4, 'max_tokens': 1024, 'private': true, 'referrer': 'mizan-app'}
+        : {'model': s.oaiModel, 'messages': msgs, 'temperature': 0.4, 'max_tokens': 1024});
+    final res = await http.post(uri, headers: headers, body: body).timeout(const Duration(seconds: 60));
+    final text = utf8.decode(res.bodyBytes);
+    if (res.statusCode == 429) throw 'Too many requests — wait a few seconds and try again';
+    if (res.statusCode != 200) {
+      var msg = text;
+      try {
+        final j = jsonDecode(text);
+        if (j is Map && j['error'] != null) msg = j['error'] is Map ? '${j['error']['message']}' : '${j['error']}';
+      } catch (_) {}
+      throw 'HTTP ${res.statusCode}: ${msg.length > 200 ? msg.substring(0, 200) : msg}';
+    }
+    final data = jsonDecode(text);
+    final content = data['choices']?[0]?['message']?['content'];
+    if (content == null || '$content'.trim().isEmpty) throw 'Empty response';
+    return _clean('$content');
+  }
+}
+
 // ═══════════════════════════ RECEIPT OCR ═══════════════════════════
 class Receipt {
   final String merchant, date, category, raw;
