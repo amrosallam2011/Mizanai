@@ -22,6 +22,15 @@ jobs:
           channel: stable
           cache: true
 
+      # Reuse Gradle downloads between runs (fewer requests to Maven Central -> fewer HTTP 429 errors).
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pubspec.yaml', 'tools/patch_android.py') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       # The repo only contains lib/ + pubspec.yaml; generate the Android runner here.
       - name: Generate Android platform folder
         run: flutter create --platforms=android --org com.mizan --project-name mizan .
@@ -35,8 +44,23 @@ jobs:
 
       - run: flutter pub get
 
+      # Retries only when the failure looks like a network problem (HTTP 429, timeouts, unresolved downloads).
+      # A real compile error fails immediately.
       - name: Build release APK
-        run: flutter build apk --release --no-shrink --target-platform android-arm64
+        shell: bash
+        run: |
+          for i in 1 2 3 4; do
+            if flutter build apk --release --no-shrink --target-platform android-arm64 2>&1 | tee build.log; then
+              exit 0
+            fi
+            if ! grep -qE "429|Too Many Requests|Could not GET|Could not resolve|Connection reset|timed out|Read timed out|Premature end" build.log; then
+              echo "Build failed for a non-network reason; not retrying."
+              exit 1
+            fi
+            echo "Network problem on attempt $i; waiting $((i * 60))s before retrying..."
+            sleep $((i * 60))
+          done
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
