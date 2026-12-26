@@ -171,6 +171,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final rel = _relevant(s);
     final co = s.countryObj;
     final prov = s.aiProvider;
+    final previewText = t('معاينة: هذا هو حجم النص في كل أنحاء التطبيق. ١٢٣٤٥ ٠', 'Preview: this is the text size across the whole app. 12345 0');
     return ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 24), children: [
       PageHead(t('الإعدادات', 'Settings'), sub: t('الملف الشخصي، حجم الخط، الدولة والعملات، أسعار الصرف، الأمان، الذكاء الاصطناعي والبيانات', 'Profile, font size, country & currencies, exchange rates, security, AI and data')),
       Card2(
@@ -228,12 +229,14 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
         const SizedBox(height: 6),
         Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(color: p.card2, borderRadius: BorderRadius.circular(14)),
-            child: MediaQuery(
-                data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(fs)),
-                child: Tx(t('معاينة: هذا هو حجم النص في كل أنحاء التطبيق. ١٢٣٤٥ ٠', 'Preview: this is the text size across the whole app. 12345 0'), size: 14)))),
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: p.card2, borderRadius: BorderRadius.circular(14)),
+          child: MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(fs)),
+            child: Tx(previewText, size: 14),
+          ),
+        ),
       ])),
       Card2(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
